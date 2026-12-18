@@ -2,9 +2,15 @@ import { INestApplication } from '@nestjs/common';
 import * as request from 'supertest';
 import { API_PREFIX, createE2eApp } from './utils/e2e-app';
 import { PrismaService } from '../src/common/database/prisma.service';
+import { RedisService } from '../src/common/cache/redis.service';
 
 /**
  * 写路径全链路 e2e：注册 → 登录 → 建班 → 发通知 → 已读 / 签收
+ *
+ * 1.1.0 契约变更适配：
+ * - 注册入参新增 email 与 6 位邮箱验证码 code（DTO 已强制）
+ * - 登录入参 phone 改为 account（手机号或邮箱）
+ * - 验证码统一通过 RedisService 写入缓存预置，避免产生真实邮件与触发 60 秒发码间隔
  *
  * 注意：
  * - 用例在同一 describe 内按声明顺序串行执行，共享 accessToken / classId / messageId
@@ -15,9 +21,12 @@ describe('Write Flow (e2e)', () => {
   let app: INestApplication;
   let server: any;
   let prisma: PrismaService;
+  let cache: RedisService;
 
   // 本次链路共享状态
-  const phone = '139' + String(Date.now()).slice(-8);
+  const stamp = Date.now();
+  const phone = '139' + String(stamp).slice(-8);
+  const email = `e2e-wf-${stamp}@banwuxing.test`;
   const password = 'Test1234';
   const userName = 'E2E测试用户';
   let userId: string;
@@ -26,10 +35,21 @@ describe('Write Flow (e2e)', () => {
   let classCode: string;
   let messageId: string;
 
+  /** 预置邮箱验证码，等价于「该邮箱刚收到验证码」 */
+  const seedCode = async (target: string, code = '246810') => {
+    await cache.set(
+      `email:code:register:${target}`,
+      JSON.stringify({ code, attempts: 0 }),
+      300,
+    );
+    return code;
+  };
+
   beforeAll(async () => {
     app = await createE2eApp();
     server = app.getHttpServer();
     prisma = app.get(PrismaService);
+    cache = app.get(RedisService);
   });
 
   afterAll(async () => {
@@ -51,9 +71,10 @@ describe('Write Flow (e2e)', () => {
   });
 
   it('1. 注册新用户成功并返回 userId', async () => {
+    const code = await seedCode(email);
     const res = await request(server)
       .post(`${API_PREFIX}/auth/register`)
-      .send({ phone, name: userName, password, confirmPassword: password })
+      .send({ phone, email, code, name: userName, password, confirmPassword: password })
       .expect(201);
 
     expect(res.body).toMatchObject({ code: 0, message: 'success' });
@@ -62,9 +83,18 @@ describe('Write Flow (e2e)', () => {
   });
 
   it('2. 重复注册同一手机号返回 400 与业务错误信息', async () => {
+    // 预置一个可用验证码，确保拦截发生在「手机号已注册」而非验证码校验
+    const code = await seedCode(`e2e-wf-dup-${stamp}@banwuxing.test`, '112233');
     const res = await request(server)
       .post(`${API_PREFIX}/auth/register`)
-      .send({ phone, name: userName, password, confirmPassword: password })
+      .send({
+        phone,
+        email: `e2e-wf-dup-${stamp}@banwuxing.test`,
+        code,
+        name: userName,
+        password,
+        confirmPassword: password,
+      })
       .expect(400);
 
     expect(res.body).toMatchObject({ code: 4000, data: null });
@@ -74,7 +104,7 @@ describe('Write Flow (e2e)', () => {
   it('3. 登录成功返回双 Token，密码错误返回 401', async () => {
     const ok = await request(server)
       .post(`${API_PREFIX}/auth/login`)
-      .send({ phone, loginType: 'password', password })
+      .send({ account: phone, loginType: 'password', password })
       .expect(201);
 
     expect(ok.body.code).toBe(0);
@@ -85,7 +115,7 @@ describe('Write Flow (e2e)', () => {
 
     const wrong = await request(server)
       .post(`${API_PREFIX}/auth/login`)
-      .send({ phone, loginType: 'password', password: 'Wrong1234' })
+      .send({ account: phone, loginType: 'password', password: 'Wrong1234' })
       .expect(401);
     expect(wrong.body).toMatchObject({ code: 4010, data: null });
   });
@@ -166,8 +196,9 @@ describe('Write Flow (e2e)', () => {
     expect(item).toBeDefined();
     expect(item.title).toBe('E2E测试通知');
     expect(item.requireAck).toBe(true);
-    // 发布时预建 message_reads（read_at 为空即未读），用户未标记已读前 isRead 为 false
-    expect(item.isRead).toBe(false);
+    // 1.1.0 口径：自己发布的消息不需要提醒自己，列表 isRead 恒为 true；
+    // 已读数只统计 read_at 非空的记录，发布时预建的未读记录不计入，故仍为 0
+    expect(item.isRead).toBe(true);
     expect(item.readCount).toBe(0);
   });
 
@@ -234,11 +265,15 @@ describe('Write Flow (e2e)', () => {
 
   it('13. 非班级成员访问班级数据返回 403', async () => {
     // 用第二个账号验证班级隔离守卫
-    const otherPhone = '138' + String(Date.now() + 7).slice(-8);
+    const otherPhone = '138' + String(stamp + 7).slice(-8);
+    const otherEmail = `e2e-wf2-${stamp}@banwuxing.test`;
+    const otherCode = await seedCode(otherEmail, '135790');
     const reg = await request(server)
       .post(`${API_PREFIX}/auth/register`)
       .send({
         phone: otherPhone,
+        email: otherEmail,
+        code: otherCode,
         name: 'E2E外部用户',
         password,
         confirmPassword: password,
@@ -249,7 +284,7 @@ describe('Write Flow (e2e)', () => {
     try {
       const login = await request(server)
         .post(`${API_PREFIX}/auth/login`)
-        .send({ phone: otherPhone, loginType: 'password', password })
+        .send({ account: otherPhone, loginType: 'password', password })
         .expect(201);
       const otherToken = login.body.data.accessToken;
 

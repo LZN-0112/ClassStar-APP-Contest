@@ -266,10 +266,18 @@ export class WechatBindPhoneDto {
   @Matches(PHONE_REGEX, { message: '手机号格式不正确，需为 11 位手机号' })
   phone: string;
 
-  @ApiProperty({ description: '短信验证码' })
-  @IsNotEmpty({ message: '短信验证码不能为空' })
-  @IsString({ message: '短信验证码必须为字符串' })
-  @Matches(/^\d{6}$/, { message: '短信验证码为 6 位数字' })
+  @ApiProperty({
+    description: '邮箱地址，用于接收绑定验证码（1.1.1 起改用邮箱验证码）',
+  })
+  @IsNotEmpty({ message: '邮箱不能为空' })
+  @IsString({ message: '邮箱必须为字符串' })
+  @Matches(EMAIL_REGEX, { message: '邮箱格式不正确' })
+  email: string;
+
+  @ApiProperty({ description: '邮箱验证码，6 位数字' })
+  @IsNotEmpty({ message: '邮箱验证码不能为空' })
+  @IsString({ message: '邮箱验证码必须为字符串' })
+  @Matches(/^\d{6}$/, { message: '邮箱验证码为 6 位数字' })
   code: string;
 
   @ApiProperty({ description: '已有账号填写原密码，新用户设置为登录密码' })

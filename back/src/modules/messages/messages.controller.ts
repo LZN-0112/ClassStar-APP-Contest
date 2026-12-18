@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Delete,
   Body,
   Param,
   Query,
@@ -122,5 +123,12 @@ export class MessagesController {
   @ApiOperation({ summary: '导出未签收名单' })
   exportAcks(@Param('classId') classId: string, @Param('id') id: string) {
     return this.messagesService.exportAcks(classId, id);
+  }
+
+  @Delete(':id')
+  @AdminOrOwner()
+  @ApiOperation({ summary: '删除通知（仅限手动发布的消息）' })
+  remove(@Param('classId') classId: string, @Param('id') id: string) {
+    return this.messagesService.remove(classId, id);
   }
 }

@@ -16,6 +16,10 @@ export interface MyOrgItem {
   role: string;
   roleLevel: 'owner' | 'admin' | 'member';
   isCommittee: boolean;
+  /** 当前班级中的身份核对状态 */
+  verifyStatus?: 'CONFIRMED' | 'PENDING' | 'UNVERIFIED';
+  /** 当前班级是否已导入名单（学号以名单为准，不可自行修改） */
+  rosterImported?: boolean;
   memberCount: number;
   joinedAt: string;
 }
@@ -34,6 +38,10 @@ export interface CurrentUser {
   className?: string;
   orgType?: string;
   isCommittee: boolean;
+  verifyStatus?: 'CONFIRMED' | 'PENDING' | 'UNVERIFIED';
+  rosterImported?: boolean;
+  /** 是否加入过任一已导入名单的班级（学号以名单为准，不可自行修改） */
+  hasRosterClass?: boolean;
   createdAt?: string;
 }
 
@@ -64,6 +72,8 @@ export function setCurrentOrg(org: MyOrgItem): void {
       user.role = org.role;
       user.roleLevel = org.roleLevel;
       user.isCommittee = org.isCommittee;
+      user.verifyStatus = org.verifyStatus;
+      user.rosterImported = org.rosterImported;
       localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
     } catch {
       // 缓存损坏则忽略，下次 useCurrentUser 会重建
@@ -125,6 +135,8 @@ export function useCurrentUser() {
           role: o.role,
           roleLevel: o.roleLevel || 'member',
           isCommittee: o.isCommittee || false,
+          verifyStatus: o.verifyStatus,
+          rosterImported: o.rosterImported || false,
           memberCount: o.memberCount || 0,
           joinedAt: o.joinedAt || '',
         }));
@@ -143,6 +155,9 @@ export function useCurrentUser() {
           className: data.className,
           orgType: data.orgType,
           isCommittee: data.isCommittee,
+          verifyStatus: data.verifyStatus,
+          rosterImported: data.rosterImported,
+          hasRosterClass: orgs.some((o) => o.rosterImported),
           createdAt: data.createdAt,
         };
 
@@ -163,6 +178,8 @@ export function useCurrentUser() {
           normalized.role = currentOrg.role;
           normalized.roleLevel = currentOrg.roleLevel;
           normalized.isCommittee = currentOrg.isCommittee;
+          normalized.verifyStatus = currentOrg.verifyStatus;
+          normalized.rosterImported = currentOrg.rosterImported;
         } else {
           // 无任何组织，清空 currentOrgId
           localStorage.removeItem(CURRENT_ORG_KEY);

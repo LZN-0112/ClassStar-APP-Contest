@@ -60,6 +60,7 @@ export class ClassesService {
             logo_url: true,
             description: true,
             max_members: true,
+            roster_imported: true,
           },
         },
       },
@@ -90,6 +91,8 @@ export class ClassesService {
       role: m.role,
       roleLevel: m.role_level,
       isCommittee: m.role_level === 'owner' || m.role_level === 'admin',
+      verifyStatus: m.verify_status,
+      rosterImported: m.classes.roster_imported,
       memberCount: countMap.get(m.classes.id) || 0,
       joinedAt: m.created_at,
     }));
@@ -211,11 +214,11 @@ export class ClassesService {
 
       // 事务：激活占位账号 → 绑定到当前用户
       await this.prisma.$transaction(async (tx) => {
-        // 1. 认领成功后再同步确认姓名，加入失败不会改动账号资料
-        if (confirmedName && confirmedName !== currentUser.name) {
+        // 1. 认领后以名单姓名为准：用户自填的名字可能是假名，不能覆盖已录入的真名
+        if (placeholder.name && placeholder.name !== currentUser.name) {
           await tx.users.update({
             where: { id: userId },
-            data: { name: confirmedName },
+            data: { name: placeholder.name },
           });
         }
 
@@ -422,7 +425,7 @@ export class ClassesService {
     const [members, total] = await Promise.all([
       this.prisma.class_members.findMany({
         where,
-        include: { users: { select: { id: true, name: true, avatar: true, student_id: true, phone: true } } },
+        include: { users: { select: { id: true, name: true, avatar: true, student_id: true, phone: true, password_hash: true } } },
         skip,
         take: pageSize,
         orderBy: { joined_at: 'asc' },
@@ -456,6 +459,8 @@ export class ClassesService {
           isCommittee: m.role_level === 'owner' || m.role_level === 'admin',
           verifyStatus: m.verify_status,
           verifiedAt: m.verified_at,
+          /** 已激活：账号能登录；名单占位账号为未激活 */
+          isActivated: m.users.password_hash !== '',
           joinedAt: m.joined_at,
           /** 平台内置账号（系统管理员）不参与抽签等学生场景 */
           isSystemAccount: isSystemAccount(m.users),
@@ -481,6 +486,7 @@ export class ClassesService {
             avatar: true,
             student_id: true,
             phone: true,
+            bio: true,
             password_hash: true,
           },
         },
@@ -513,8 +519,11 @@ export class ClassesService {
       verifiedAt: member.verified_at,
       verifiedBy: member.verified_by,
       joinedAt: member.joined_at,
+      /** 个人简介：本人主页可编辑，成员详情展示 */
+      bio: member.users.bio,
       /** 名单占位账号（未激活）：班委可代改资料、重置临时密码 */
       isPlaceholder: member.users.password_hash === '',
+      isActivated: member.users.password_hash !== '',
     };
   }
 
@@ -818,8 +827,8 @@ export class ClassesService {
 
   /**
    * 班委修正成员真实姓名与学号，修正后视为已确认。
-   * 仅限名单占位账号（未激活）；已激活账号的姓名/学号只能本人修改，
-   * 避免班委改写他人全局资料影响其加入的其他组织。
+   * 名单占位账号（未激活）可改姓名 + 学号；已激活账号仅允许班委修正学号，
+   * 姓名仍由本人修改，避免班委改写他人全局资料影响其加入的其他组织。
    */
   async updateMemberProfile(
     id: string,
@@ -829,7 +838,9 @@ export class ClassesService {
   ) {
     const target = await this.prisma.class_members.findFirst({
       where: { class_id: id, user_id: targetUserId },
-      include: { users: { select: { name: true, password_hash: true } } },
+      include: {
+        users: { select: { name: true, student_id: true, password_hash: true } },
+      },
     });
     if (!target) {
       throw new NotFoundException('成员不存在');
@@ -837,14 +848,24 @@ export class ClassesService {
     if (target.role_level === 'owner') {
       throw new BadRequestException('群主资料不支持在此修改');
     }
-    if (target.users.password_hash !== '') {
-      throw new ForbiddenException('该成员已激活账号，真实姓名与学号只能由本人修改');
-    }
 
+    const activated = target.users.password_hash !== '';
     const realName = dto.realName?.trim();
     const studentId = dto.studentId?.trim();
+    if (activated && realName) {
+      throw new ForbiddenException('该成员已激活账号，姓名只能由本人修改');
+    }
     if (!realName && !studentId) {
       throw new BadRequestException('请至少修改一项信息');
+    }
+    if (studentId && studentId !== target.users.student_id) {
+      const conflict = await this.prisma.users.findFirst({
+        where: { student_id: studentId, NOT: { id: targetUserId } },
+        select: { id: true },
+      });
+      if (conflict) {
+        throw new BadRequestException('该学号已被其他账号占用，请核实后重试');
+      }
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -855,15 +876,18 @@ export class ClassesService {
           ...(studentId ? { student_id: studentId } : {}),
         },
       });
-      await tx.class_members.update({
-        where: { id: target.id },
-        data: {
-          verify_status: 'CONFIRMED',
-          verified_at: new Date(),
-          verified_by: operatorUserId,
-          updated_at: new Date(),
-        },
-      });
+      // 已激活成员只是修正学号，不改动其确认状态
+      if (!activated) {
+        await tx.class_members.update({
+          where: { id: target.id },
+          data: {
+            verify_status: 'CONFIRMED',
+            verified_at: new Date(),
+            verified_by: operatorUserId,
+            updated_at: new Date(),
+          },
+        });
+      }
     });
 
     try {
@@ -877,6 +901,7 @@ export class ClassesService {
           resource_id: targetUserId,
           detail: {
             beforeName: target.users.name,
+            beforeStudentId: target.users.student_id,
             name: realName || null,
             studentId: studentId || null,
           },
@@ -890,7 +915,7 @@ export class ClassesService {
       userId: targetUserId,
       name: realName || null,
       studentId: studentId || null,
-      verifyStatus: 'CONFIRMED',
+      verifyStatus: activated ? target.verify_status : 'CONFIRMED',
     };
   }
 

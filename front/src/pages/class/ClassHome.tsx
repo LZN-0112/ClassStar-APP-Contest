@@ -415,7 +415,7 @@ export default function ClassHome() {
                         }}
                       >
                         {m.avatar ? (
-                          <img src={m.avatar} alt={m.name} className="h-full w-full object-cover" />
+                          <img src={resolveFileUrl(m.avatar)} alt={m.name} className="h-full w-full object-cover" />
                         ) : (
                           <span className="text-[11px] font-body font-semibold text-white">{m.name.charAt(0)}</span>
                         )}
@@ -428,14 +428,6 @@ export default function ClassHome() {
                     )}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('/member-list')}
-                  className="flex shrink-0 flex-row items-center gap-0.5 whitespace-nowrap text-[12px] font-body font-medium text-white/85 active:opacity-70"
-                >
-                  成员
-                  <ChevronRight className="h-3.5 w-3.5" strokeWidth={2} />
-                </button>
               </div>
               <div className="relative mt-1.5 truncate text-[12px] font-body text-white/80">
                 {owner ? `群主 ${owner.name}` : '班级成员'}

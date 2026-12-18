@@ -2,9 +2,10 @@ import PhoneFrame from '@/components/layout/PhoneFrame';
 import StatusBar from '@/components/layout/StatusBar';
 import BackButton from '@/components/navigation/BackButton';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import ProfileEditSheet from '@/components/profile/ProfileEditSheet';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
-import { api } from '@/lib/api';
+import { api, resolveFileUrl } from '@/lib/api';
 import { unregisterPushToken } from '@/lib/push';
 import { isNative } from '@/lib/capacitor';
 import { cn } from '@/lib/utils';
@@ -97,6 +98,7 @@ export default function Settings() {
   const { user } = useCurrentUser();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showProfileEdit, setShowProfileEdit] = useState(false);
   const [query, setQuery] = useState('');
   /** 已开启的通知项数量，用于列表右对齐摘要 */
   const [notify, setNotify] = useState<{ on: number; total: number } | null>(null);
@@ -413,35 +415,43 @@ export default function Settings() {
             ) : null}
           </div>
 
-          {/* 账号卡 */}
-          <button
-            type="button"
-            onClick={() => navigate('/personal-center')}
-            className="mt-[14px] flex w-full items-center gap-[14px] rounded-[16px] bg-white p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.05)] transition-opacity active:opacity-80"
-          >
-            <div className="flex h-[54px] w-[54px] shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-[#6C9BFF] to-[#1D5BFF] text-[20px] font-semibold text-white">
-              {user?.avatar ? (
-                <img src={user.avatar} alt="头像" className="h-full w-full object-cover" />
-              ) : (
-                displayName.charAt(0)
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-[7px]">
-                <span className="truncate text-[17.5px] font-semibold text-[#1A1F2C]">{displayName}</span>
-                {roleLabel ? (
-                  <span className="flex h-[21px] shrink-0 items-center rounded-[6px] bg-[#E8F0FF] px-[7px] text-[11px] font-semibold text-[#0B62E8]">
-                    {roleLabel}
-                  </span>
-                ) : null}
+          {/* 账号卡：点击左侧进入个人中心，右侧「编辑资料」直接弹窗 */}
+          <div className="mt-[14px] flex w-full items-center gap-[6px] rounded-[16px] bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.05)]">
+            <button
+              type="button"
+              onClick={() => navigate('/personal-center')}
+              className="flex min-w-0 flex-1 items-center gap-[14px] text-left transition-opacity active:opacity-80"
+            >
+              <div className="flex h-[54px] w-[54px] shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-[#6C9BFF] to-[#1D5BFF] text-[20px] font-semibold text-white">
+                {user?.avatar ? (
+                  <img src={resolveFileUrl(user.avatar)} alt="头像" className="h-full w-full object-cover" />
+                ) : (
+                  displayName.charAt(0)
+                )}
               </div>
-              <div className="mt-[5px] truncate text-[13px] text-[#9CA3AF]">
-                {[className, phone].filter(Boolean).join(' · ') || '尚未加入班级'}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-[7px]">
+                  <span className="truncate text-[17.5px] font-semibold text-[#1A1F2C]">{displayName}</span>
+                  {roleLabel ? (
+                    <span className="flex h-[21px] shrink-0 items-center rounded-[6px] bg-[#E8F0FF] px-[7px] text-[11px] font-semibold text-[#0B62E8]">
+                      {roleLabel}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="mt-[5px] truncate text-[13px] text-[#9CA3AF]">
+                  {[className, phone].filter(Boolean).join(' · ') || '尚未加入班级'}
+                </div>
               </div>
-            </div>
-            <span className="shrink-0 text-[13px] text-[#9CA3AF]">编辑资料</span>
-            <ChevronRight className="h-[18px] w-[18px] shrink-0 text-[#C7D0DC]" strokeWidth={2} />
-          </button>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowProfileEdit(true)}
+              className="flex shrink-0 items-center gap-0.5 rounded-[10px] py-1 pl-2 pr-1 transition-opacity active:opacity-70"
+            >
+              <span className="text-[13px] font-medium text-[#0B62E8]">编辑资料</span>
+              <ChevronRight className="h-[18px] w-[18px] shrink-0 text-[#0B62E8]" strokeWidth={2} />
+            </button>
+          </div>
 
           {/* 设置分组 */}
           {visibleGroups.length === 0 ? (
@@ -483,6 +493,8 @@ export default function Settings() {
           <div className="mt-4 text-center text-[12px] text-[#A7B0BE]">班务星 · 已是最新版本</div>
         </div>
       </div>
+
+      <ProfileEditSheet open={showProfileEdit} onClose={() => setShowProfileEdit(false)} />
 
       <ConfirmDialog
         open={showLogoutConfirm}

@@ -186,8 +186,8 @@ export class AuthService {
         throw new BadRequestException('该手机号已绑定其他微信，请先解除绑定');
       }
       await this.assertWechatNotBoundByOther(openid, unionid, existing.id);
-      // 绑定手机号必须校验短信验证码，防止把他人手机号绑到自己的微信
-      await this.smsCodeService.verify(phone, 'wechat_bind', dto.code);
+      // 1.1.1 起改用邮箱验证码：短信通道未接入，且注册登录已统一为邮箱验证
+      await this.emailCodeService.verify(dto.email, 'bind_email', dto.code);
       if (!existing.wechat_openid) {
         await this.prisma.users.update({
           where: { id: existing.id },
@@ -215,7 +215,7 @@ export class AuthService {
       throw new BadRequestException('两次输入的密码不一致');
     }
     await this.assertWechatNotBoundByOther(openid, unionid);
-    await this.smsCodeService.verify(phone, 'wechat_bind', dto.code);
+    await this.emailCodeService.verify(dto.email, 'bind_email', dto.code);
 
     const userId = uuidv4();
     const passwordHash = await bcrypt.hash(dto.password, 10);
@@ -224,6 +224,7 @@ export class AuthService {
         data: {
           id: userId,
           phone,
+          email: dto.email,
           name,
           nickname: dto.nickname?.trim() || null,
           password_hash: passwordHash,

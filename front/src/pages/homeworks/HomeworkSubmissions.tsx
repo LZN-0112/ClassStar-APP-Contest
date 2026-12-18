@@ -19,7 +19,7 @@ import AttachmentView, {
   type HomeworkAttachment,
 } from '@/components/homeworks/AttachmentView';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { api } from '@/lib/api';
+import { api, resolveFileUrl } from '@/lib/api';
 
 type FilterKey = 'all' | 'submitted' | 'approved' | 'rejected' | 'unsubmitted';
 
@@ -297,7 +297,7 @@ export default function HomeworkSubmissions() {
                   >
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFF6FF] text-[13px] font-semibold text-[#0062FF]">
                       {item.avatar ? (
-                        <img src={item.avatar} alt={item.studentName} className="h-full w-full object-cover" />
+                        <img src={resolveFileUrl(item.avatar)} alt={item.studentName} className="h-full w-full object-cover" />
                       ) : (
                         item.studentName.slice(0, 1)
                       )}

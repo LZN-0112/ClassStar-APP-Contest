@@ -6,7 +6,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { api } from '@/lib/api';
+import { api, resolveFileUrl } from '@/lib/api';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { isOwner, ROLE_LABEL } from '@/utils/role';
 import {
@@ -15,6 +15,8 @@ import {
   KeyRound,
   Pencil,
   Shield,
+  ShieldAlert,
+  ShieldCheck,
   ShieldOff,
   UserMinus,
   UserRound,
@@ -33,8 +35,12 @@ interface MemberDetailData {
   verifyStatus?: 'CONFIRMED' | 'PENDING' | 'UNVERIFIED';
   verifiedAt?: string | null;
   joinedAt: string;
+  /** 个人简介：本人主页可编辑 */
+  bio?: string | null;
   /** 名单占位账号（未激活）：班委可代改资料、重置临时密码 */
   isPlaceholder?: boolean;
+  /** 已激活（账号可登录），与未激活的名单占位账号区分 */
+  isActivated?: boolean;
 }
 
 const VERIFY_STATUS_TEXT: Record<NonNullable<MemberDetailData['verifyStatus']>, string> = {
@@ -58,6 +64,15 @@ function formatDate(value?: string) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+/** 优先展示后端返回的校验提示 */
+function apiErrorMessage(err: unknown, fallback: string) {
+  const message = (err as { response?: { data?: { message?: string | string[] } } })?.response?.data?.message;
+  if (Array.isArray(message)) return message[0] || fallback;
+  if (message) return message;
+  // api 拦截器已把服务端 message 放进 Error.message
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
 export default function MemberDetail() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -66,6 +81,8 @@ export default function MemberDetail() {
   const classId = user?.classId;
   const isOwnerRole = isOwner(user?.roleLevel);
   const canManage = isOwnerRole || user?.roleLevel === 'admin';
+  // 身份待班委核对时，不向本人展示其他成员的档案信息
+  const pendingLocked = user?.verifyStatus === 'PENDING' && !canManage;
 
   const [member, setMember] = useState<MemberDetailData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -73,6 +90,7 @@ export default function MemberDetail() {
   const [confirmAction, setConfirmAction] = useState<'transfer' | 'reset' | 'remove' | null>(null);
   const [resetResult, setResetResult] = useState<{ name: string; phone: string | null; tempPassword: string } | null>(null);
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
+  const [studentIdSheetOpen, setStudentIdSheetOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editStudentId, setEditStudentId] = useState('');
   const [roleSheetOpen, setRoleSheetOpen] = useState(false);
@@ -119,6 +137,32 @@ export default function MemberDetail() {
     setProfileSheetOpen(true);
   };
 
+  const openStudentIdSheet = () => {
+    if (!member) return;
+    setEditStudentId(member.studentId || '');
+    setStudentIdSheetOpen(true);
+  };
+
+  const updateMemberStudentId = async () => {
+    if (!classId || !member) return;
+    const studentId = editStudentId.trim();
+    if (!studentId) {
+      toast.error('请输入学号');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await api.post(`/classes/${classId}/members/${member.userId}/profile`, { studentId });
+      toast.success('学号已更新');
+      setStudentIdSheetOpen(false);
+      await fetchMember();
+    } catch (err) {
+      toast.error(apiErrorMessage(err, '保存失败，请稍后重试'));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const verifyMember = async () => {
     if (!classId || !member) return;
     setActionLoading(true);
@@ -160,6 +204,11 @@ export default function MemberDetail() {
   };
 
   const fetchMember = async () => {
+    if (pendingLocked) {
+      setMember(null);
+      setLoading(false);
+      return;
+    }
     if (!classId || !memberId) {
       setLoading(false);
       return;
@@ -178,7 +227,7 @@ export default function MemberDetail() {
   useEffect(() => {
     fetchMember();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [classId, memberId]);
+  }, [classId, memberId, pendingLocked]);
 
   const setRoleLevel = async (roleLevel: 'admin' | 'member') => {
     if (!classId || !member) return;
@@ -278,7 +327,17 @@ export default function MemberDetail() {
           <div className="text-[20px]/[normal] text-[#1A1A1A] font-heading font-bold">成员详情</div>
         </div>
 
-        {loading ? (
+        {pendingLocked ? (
+          <div className="flex flex-col items-center gap-3 py-16">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#FFF7ED]">
+              <ShieldAlert className="h-8 w-8 text-[#C2410C]" strokeWidth={1.5} />
+            </div>
+            <div className="text-[14px] font-body font-semibold text-[#1A1A1A]">身份待班委确认</div>
+            <div className="px-6 text-center text-[12px] font-body leading-[1.6] text-[#9CA3AF]">
+              班委核对名单后即可查看成员信息，如有疑问请联系班委
+            </div>
+          </div>
+        ) : loading ? (
           <div className="flex flex-col gap-3">
             <div className="h-[200px] w-full animate-pulse rounded-2xl bg-white shadow-soft" />
             <div className="h-[180px] w-full animate-pulse rounded-2xl bg-white shadow-soft" />
@@ -308,7 +367,7 @@ export default function MemberDetail() {
                 style={{ backgroundColor: member.avatar ? '#F3F4F6' : avatarColor(member.name) }}
               >
                 {member.avatar ? (
-                  <img src={member.avatar} alt={member.name} className="h-full w-full object-cover" />
+                  <img src={resolveFileUrl(member.avatar)} alt={member.name} className="h-full w-full object-cover" />
                 ) : (
                   <span className="text-[28px] font-heading font-bold text-white">{member.name.charAt(0)}</span>
                 )}
@@ -336,6 +395,11 @@ export default function MemberDetail() {
                 { icon: CalendarDays, label: '加入时间', value: formatDate(member.joinedAt) },
                 { icon: UserRound, label: '学号', value: member.studentId || '未公开/未填写' },
                 {
+                  icon: ShieldCheck,
+                  label: '账号状态',
+                  value: member.isActivated ? '已激活' : '未激活',
+                },
+                {
                   icon: Shield,
                   label: '身份核实',
                   value: member.verifyStatus ? VERIFY_STATUS_TEXT[member.verifyStatus] : '—',
@@ -359,6 +423,16 @@ export default function MemberDetail() {
                 );
               })}
             </div>
+
+            {/* 个人简介：绑定「我的」页展示区填写的简介字段 */}
+            {member.bio && (
+              <div className="flex w-full flex-col gap-2 rounded-2xl bg-white p-4 shadow-soft">
+                <div className="text-[14px] font-heading font-semibold text-[#1A1A1A]">个人简介</div>
+                <div className="whitespace-pre-wrap break-words text-[13px]/[1.7] font-body text-[#4B5563]">
+                  {member.bio}
+                </div>
+              </div>
+            )}
 
             {/* 身份设置：显示身份不影响权限，群主可改自己 */}
             {canEditRole && (
@@ -458,6 +532,22 @@ export default function MemberDetail() {
                     </div>
                   </div>
                 </button>
+                {!member.isPlaceholder && (
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={openStudentIdSheet}
+                    className="flex w-full flex-row items-center gap-3 rounded-xl px-1 py-3 text-left active:bg-[#F8FAFC] disabled:opacity-60"
+                  >
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EBF3FF]">
+                      <Pencil className="h-[18px] w-[18px] text-[#0062FF]" strokeWidth={2} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-body font-medium text-[#1A1A1A]">修正学号</div>
+                      <div className="text-[11px] font-body text-[#9CA3AF]">学号有误时可由班委代为修正</div>
+                    </div>
+                  </button>
+                )}
                 {member.isPlaceholder && (
                   <>
                     <button
@@ -599,6 +689,51 @@ export default function MemberDetail() {
             />
             <div className="text-[11px]/[1.6] font-body text-[#9CA3AF]">
               保存后将以修改后的姓名和学号为准，并把该成员标记为「已确认」。
+            </div>
+          </div>
+        </BottomSheet>
+      )}
+
+      {studentIdSheetOpen && (
+        <BottomSheet
+          open
+          onClose={() => {
+            if (!actionLoading) setStudentIdSheetOpen(false);
+          }}
+          title="修正学号"
+          maxHeight="70vh"
+          locked={actionLoading}
+          footer={
+            <div className="flex w-full flex-row gap-3">
+              <button
+                type="button"
+                onClick={() => setStudentIdSheetOpen(false)}
+                className="h-[48px] flex-1 rounded-[14px] bg-[#F2F5F9] font-body text-[15px]/[normal] font-semibold text-[#475569] active:opacity-80"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={updateMemberStudentId}
+                disabled={actionLoading}
+                className="h-[48px] flex-1 rounded-[14px] bg-[#0062FF] font-body text-[15px]/[normal] font-semibold text-white active:opacity-90 disabled:opacity-50"
+              >
+                {actionLoading ? '保存中...' : '保存'}
+              </button>
+            </div>
+          }
+        >
+          <div className="box-border flex w-full flex-col gap-3 px-5 pb-2">
+            <input
+              type="text"
+              maxLength={30}
+              value={editStudentId}
+              onChange={(e) => setEditStudentId(e.target.value)}
+              placeholder="学号"
+              className="box-border h-[48px] w-full rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] px-4 text-[14px] font-body text-[#1A1A1A] outline-none placeholder:text-[#9CA3AF] focus:border-[#0062FF]"
+            />
+            <div className="text-[11px]/[1.6] font-body text-[#9CA3AF]">
+              学号需与本人核对一致，且不能与其他同学重复；修改后该成员本人也会同步看到新学号。
             </div>
           </div>
         </BottomSheet>

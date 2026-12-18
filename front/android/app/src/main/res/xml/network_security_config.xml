@@ -7,10 +7,11 @@
         </trust-anchors>
     </base-config>
 
-    <!-- 本地真机联调例外：仅放行局域网后端与本机地址。
-         部署服务器 / 发布正式包前删除本节，恢复全量禁止明文。 -->
+    <!-- 演示服务器例外：仅放行公网演示后端与本机地址。
+         1.12.62.184 为腾讯云服务器（http://1.12.62.184/api/v1），用于评委在线体验。
+         切换正式 HTTPS 域名时，删除本节并改用 base-config 的默认禁止。 -->
     <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">10.14.179.218</domain>
+        <domain includeSubdomains="false">1.12.62.184</domain>
         <domain includeSubdomains="false">localhost</domain>
         <domain includeSubdomains="false">127.0.0.1</domain>
     </domain-config>

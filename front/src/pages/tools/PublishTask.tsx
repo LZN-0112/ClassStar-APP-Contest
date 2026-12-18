@@ -9,7 +9,7 @@ import { api } from '@/lib/api';
 import { registerOverlayBack } from '@/lib/overlayBack';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { ROLE_LABEL, type RoleLevel } from '@/utils/role';
-import { PRIORITY_OPTIONS, getPriorityMeta } from '@/utils/taskPriority';
+import { getPriorityMeta } from '@/utils/taskPriority';
 import { toast } from 'sonner';
 
 type DeadlinePreset = 'none' | 'today' | 'tomorrow' | 'friday' | 'custom';
@@ -89,7 +89,6 @@ export default function PublishTask() {
   const [deadlinePreset, setDeadlinePreset] = useState<DeadlinePreset>('none');
   const [customDeadline, setCustomDeadline] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [priority, setPriority] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const leavingRef = useRef(false);
@@ -137,7 +136,6 @@ export default function PublishTask() {
         });
         setAssignType(task.assignType || 'member');
         setOwnerId(task.ownerId || '');
-        setPriority(task.priority ?? 0);
         if (task.deadline) {
           setDeadlinePreset('custom');
           setCustomDeadline(toLocalInputValue(new Date(task.deadline)));
@@ -161,8 +159,7 @@ export default function PublishTask() {
     (!!user?.id && ownerId !== user.id) ||
     assignType !== 'self' ||
     deadlinePreset !== 'none' ||
-    customDeadline !== '' ||
-    priority !== 0;
+    customDeadline !== '';
 
   // 返回：有草稿时先确认，避免误丢内容
   const requestLeave = () => {
@@ -197,6 +194,18 @@ export default function PublishTask() {
   const deadlineValue =
     deadlinePreset === 'custom' ? customDeadline : buildPresetDeadline(deadlinePreset);
 
+  // 优先级不再手选：按截止时间自动推断（今天=高，明天=中，更晚=低，无截止=无）
+  const derivedPriority = useMemo(() => {
+    if (!deadlineValue) return 0;
+    const now = new Date();
+    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+    const deadline = new Date(deadlineValue).getTime();
+    if (deadline <= todayEnd) return 3;
+    if (deadline <= todayEnd + 86400000) return 2;
+    return 1;
+  }, [deadlineValue]);
+  const derivedPriorityMeta = getPriorityMeta(derivedPriority);
+
   const handleChange = (key: keyof typeof form, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
@@ -227,9 +236,9 @@ export default function PublishTask() {
         assignType,
         ownerId: assignType === 'member' ? ownerId : undefined,
         deadline: deadlineValue || null,
-        location: form.location.trim() || undefined,
+        location: assignType === 'self' ? undefined : form.location.trim() || undefined,
         content: form.content.trim() || undefined,
-        priority,
+        priority: derivedPriority,
       };
       if (isEdit) {
         await api.put(`/classes/${user.classId}/tasks/${taskId}`, payload);
@@ -282,37 +291,35 @@ export default function PublishTask() {
           </div>
         </div>
 
-        <div>
-          <div className="mb-2 text-[11px] font-semibold text-[#6B7280]">任务对象</div>
-          <div className="flex w-full gap-2">
-            {ASSIGN_OPTIONS.map((option) => {
-              const active = assignType === option.key;
-              const disabled = !isCommittee && option.key !== 'self';
-              return (
-                <button
-                  key={option.key}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => setAssignType(option.key)}
-                  className={`flex-1 rounded-xl border py-[10px] font-body text-[12px] font-semibold transition-colors ${
-                    active
-                      ? 'border-[#0062FF] bg-[#EFF6FF] text-[#0062FF]'
-                      : 'border-[#E2E8F0] bg-white text-[#64748B]'
-                  } ${disabled ? 'opacity-40' : ''}`}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
+        {isCommittee && (
+          <div>
+            <div className="mb-2 text-[11px] font-semibold text-[#6B7280]">任务对象</div>
+            <div className="flex w-full gap-2">
+              {ASSIGN_OPTIONS.map((option) => {
+                const active = assignType === option.key;
+                return (
+                  <button
+                    key={option.key}
+                    type="button"
+                    onClick={() => setAssignType(option.key)}
+                    className={`flex-1 rounded-xl border py-[10px] font-body text-[12px] font-semibold transition-colors ${
+                      active
+                        ? 'border-[#0062FF] bg-[#EFF6FF] text-[#0062FF]'
+                        : 'border-[#E2E8F0] bg-white text-[#64748B]'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-2 text-[11px] text-[#94A3B8]">
+              {ASSIGN_OPTIONS.find((option) => option.key === assignType)?.desc}
+            </div>
           </div>
-          <div className="mt-2 text-[11px] text-[#94A3B8]">
-            {isCommittee
-              ? ASSIGN_OPTIONS.find((option) => option.key === assignType)?.desc
-              : '普通成员只能给自己布置任务'}
-          </div>
-        </div>
+        )}
 
-        {assignType === 'member' && (
+        {isCommittee && assignType === 'member' && (
           <div>
             <div className="mb-2 text-[11px] font-semibold text-[#6B7280]">负责人</div>
             <button
@@ -379,54 +386,45 @@ export default function PublishTask() {
             </button>
           )}
           {deadlineValue && (
-            <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[#64748B]">
-              <Clock className="h-[13px] w-[13px] shrink-0 text-[#94A3B8]" strokeWidth={2} />
-              <span>截止：{formatDeadlineLabel(deadlineValue)}</span>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#64748B]">
+              {deadlinePreset !== 'custom' && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="h-[13px] w-[13px] shrink-0 text-[#94A3B8]" strokeWidth={2} />
+                  <span>截止：{formatDeadlineLabel(deadlineValue)}</span>
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1.5">
+                <span>优先级</span>
+                <span
+                  className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                  style={{ color: derivedPriorityMeta.text, backgroundColor: derivedPriorityMeta.bg }}
+                >
+                  {derivedPriorityMeta.label}
+                </span>
+                <span className="text-[#94A3B8]">按截止时间自动判定</span>
+              </span>
             </div>
           )}
         </div>
 
-        <div>
-          <div className="mb-2 text-[11px] font-semibold text-[#6B7280]">优先级</div>
-          <div className="flex w-full gap-2">
-            {PRIORITY_OPTIONS.map((option) => {
-              const active = priority === option.value;
-              const meta = getPriorityMeta(option.value);
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => setPriority(option.value)}
-                  className={`flex-1 rounded-xl border py-[10px] font-body text-[12px] font-semibold transition-colors ${
-                    active
-                      ? 'border-transparent'
-                      : 'border-[#E2E8F0] bg-white text-[#64748B]'
-                  }`}
-                  style={active ? { color: meta.text, backgroundColor: meta.bg } : undefined}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
+        {assignType !== 'self' && (
+          <div>
+            <div className="mb-2 text-[11px] font-semibold text-[#6B7280]">任务地点</div>
+            <div
+              data-pencil-name="Input Field 地点"
+              className="box-border flex h-[56px] w-full shrink-0 flex-col justify-center rounded-xl border border-[#E2E8F0] bg-white px-4"
+            >
+              <input
+                type="text"
+                value={form.location}
+                maxLength={200}
+                onChange={(e) => handleChange('location', e.target.value)}
+                placeholder="请输入任务地点"
+                className="w-full bg-transparent font-body text-[14px] font-medium text-[#1A1A1A] placeholder:text-[#94A3B8] outline-none"
+              />
+            </div>
           </div>
-        </div>
-
-        <div>
-          <div className="mb-2 text-[11px] font-semibold text-[#6B7280]">任务地点</div>
-          <div
-            data-pencil-name="Input Field 地点"
-            className="box-border flex h-[56px] w-full shrink-0 flex-col justify-center rounded-xl border border-[#E2E8F0] bg-white px-4"
-          >
-            <input
-              type="text"
-              value={form.location}
-              maxLength={200}
-              onChange={(e) => handleChange('location', e.target.value)}
-              placeholder="请输入任务地点"
-              className="w-full bg-transparent font-body text-[14px] font-medium text-[#1A1A1A] placeholder:text-[#94A3B8] outline-none"
-            />
-          </div>
-        </div>
+        )}
 
         <div>
           <div className="mb-2 text-[11px] font-semibold text-[#6B7280]">任务内容</div>

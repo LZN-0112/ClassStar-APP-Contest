@@ -9,8 +9,10 @@ import {
   FileText,
   Inbox,
   Megaphone,
+  Pin,
   Search,
   Ticket,
+  Trash2,
   UserCheck,
   Wallet,
   X,
@@ -24,6 +26,7 @@ import { api } from '@/lib/api';
 import { isNative } from '@/lib/capacitor';
 import { cn } from '@/lib/utils';
 import BackButton from '@/components/navigation/BackButton';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { toast } from 'sonner';
 
 /**
@@ -52,7 +55,24 @@ interface MessageItem {
   ackDeadline?: string | null;
   isAcked?: boolean;
   ackCount?: number;
+  /** 有值表示由作业/活动等业务对象自动生成，不提供删除 */
+  sourceType?: string | null;
 }
+
+/** 左滑动作区宽度：置顶 60 + 删除 60 */
+const ACTION_WIDTH = 60;
+const SWIPE_THRESHOLD = 80;
+
+/** 系统自动生成、不允许删除的消息类型 */
+const PRIVATE_MESSAGE_TYPES = [
+  'activity_result',
+  'activity_start',
+  'deadline_reminder',
+  'homework_urge',
+  'homework_rejected',
+  'attendance_result',
+  'random_draw_result',
+];
 
 type FilterKey = 'all' | 'unread' | 'todo';
 
@@ -168,6 +188,10 @@ export default function Messages() {
   const [reloadKey, setReloadKey] = useState(0);
   const [filter, setFilter] = useState<FilterKey>('all');
   const [keyword, setKeyword] = useState('');
+  const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
+  const [, setSwipedId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<MessageItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   /** 顶栏图标/文字是否已切到深色（相对浅色顶栏底） */
   const [darkInk, setDarkInk] = useState(false);
@@ -233,6 +257,201 @@ export default function Messages() {
 
   const classId = user?.classId;
 
+  /* ---------- 置顶：本地偏好，与待办一致 ---------- */
+  useEffect(() => {
+    if (!classId) {
+      setPinnedIds(new Set());
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(`message-pinned-${classId}`);
+      setPinnedIds(new Set<string>(saved ? JSON.parse(saved) : []));
+    } catch {
+      setPinnedIds(new Set());
+    }
+  }, [classId]);
+
+  const canDeleteMessage = (message: MessageItem) =>
+    canPublish && !message.sourceType && !PRIVATE_MESSAGE_TYPES.includes(message.type);
+
+  const getActionWidth = (message: MessageItem) =>
+    ACTION_WIDTH + (canDeleteMessage(message) ? ACTION_WIDTH : 0);
+
+  const handleTogglePin = (id: string) => {
+    setPinnedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+        toast.success('已取消置顶');
+      } else {
+        next.add(id);
+        toast.success('已置顶');
+      }
+      if (classId) {
+        localStorage.setItem(`message-pinned-${classId}`, JSON.stringify([...next]));
+      }
+      return next;
+    });
+    setSwipedId(null);
+    const el = document.getElementById(`mc-${id}`);
+    if (el) {
+      el.style.transition = '';
+      el.style.transform = 'translateX(0)';
+    }
+  };
+
+  const handleDeleteMessage = async () => {
+    if (!pendingDelete || !classId || deleting) return;
+    setDeleting(true);
+    try {
+      await api.delete(`/classes/${classId}/messages/${pendingDelete.id}`);
+      setMessages((prev) => prev.filter((m) => m.id !== pendingDelete.id));
+      setPinnedIds((prev) => {
+        if (!prev.has(pendingDelete.id)) return prev;
+        const next = new Set(prev);
+        next.delete(pendingDelete.id);
+        localStorage.setItem(`message-pinned-${classId}`, JSON.stringify([...next]));
+        return next;
+      });
+      toast.success('已删除通知');
+      setPendingDelete(null);
+      setSwipedId(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '删除失败，请稍后重试');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  /* ---------- 左滑（触屏 + 鼠标通用） ---------- */
+  const startX = useRef(0);
+  const startY = useRef(0);
+  const swiping = useRef(false);
+  const locked = useRef<'h' | 'v' | null>(null);
+  const activeId = useRef<string | null>(null);
+  const activeWidth = useRef(ACTION_WIDTH);
+
+  const getPoint = (e: MouseEvent | TouchEvent) => {
+    if ('touches' in e && e.touches.length) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    if ('changedTouches' in e && e.changedTouches.length) {
+      return { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY };
+    }
+    return { x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY };
+  };
+
+  const beginSwipe = (clientX: number, clientY: number, id: string) => {
+    const message = messages.find((m) => m.id === id);
+    activeWidth.current = message ? getActionWidth(message) : ACTION_WIDTH;
+    startX.current = clientX;
+    startY.current = clientY;
+    swiping.current = false;
+    locked.current = null;
+    activeId.current = id;
+    setSwipedId((prev) => {
+      if (prev && prev !== id) {
+        const prevEl = document.getElementById(`mc-${prev}`);
+        if (prevEl) {
+          prevEl.style.transition = '';
+          prevEl.style.transform = 'translateX(0)';
+        }
+      }
+      return prev === id ? prev : null;
+    });
+
+    // 记录手势开始时卡片已展开的距离，向右拖动时据此收回
+    const startEl = document.getElementById(`mc-${id}`);
+    const startRect = startEl?.getBoundingClientRect();
+    const startParentRect = startEl?.parentElement?.getBoundingClientRect();
+    const startOffset = startRect && startParentRect ? startParentRect.left - startRect.left : 0;
+
+    const handleMove = (e: MouseEvent | TouchEvent) => {
+      if (!activeId.current) return;
+      const { x, y } = getPoint(e);
+      const dx = x - startX.current;
+      const dy = y - startY.current;
+      if (!locked.current && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+        locked.current = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+      }
+      if (locked.current !== 'h') return;
+      swiping.current = true;
+      const el = document.getElementById(`mc-${activeId.current}`);
+      if (!el) return;
+      el.style.transition = 'none';
+      const dragLimit = Math.max(activeWidth.current + 20, SWIPE_THRESHOLD + 40);
+      el.style.transform = `translateX(${Math.min(0, Math.max(-dragLimit, -startOffset + dx))}px)`;
+      e.preventDefault();
+    };
+
+    const handleUp = (e: MouseEvent | TouchEvent) => {
+      const id = activeId.current;
+      activeId.current = null;
+      document.removeEventListener('mousemove', handleMove);
+      document.removeEventListener('mouseup', handleUp);
+      document.removeEventListener('touchmove', handleMove);
+      document.removeEventListener('touchend', handleUp);
+      if (!id) return;
+
+      const el = document.getElementById(`mc-${id}`);
+      if (!el) return;
+      const { x, y } = getPoint(e);
+      const dx = x - startX.current;
+      const dy = y - startY.current;
+      const tapped = !swiping.current && Math.abs(dx) < 8 && Math.abs(dy) < 8;
+
+      const rect = el.getBoundingClientRect();
+      const parentRect = el.parentElement?.getBoundingClientRect();
+      const offset = parentRect ? parentRect.left - rect.left : 0;
+
+      el.style.transition = '';
+      if (tapped) {
+        el.style.transform = 'translateX(0)';
+        setSwipedId(null);
+        if (offset < SWIPE_THRESHOLD) {
+          navigate(`/message-detail/${id}`);
+        }
+      } else if (offset >= SWIPE_THRESHOLD) {
+        el.style.transform = `translateX(-${activeWidth.current}px)`;
+        setSwipedId(id);
+      } else {
+        el.style.transform = 'translateX(0)';
+        setSwipedId(null);
+      }
+      swiping.current = false;
+      locked.current = null;
+      e.preventDefault();
+    };
+
+    document.addEventListener('mousemove', handleMove);
+    document.addEventListener('mouseup', handleUp);
+    document.addEventListener('touchmove', handleMove, { passive: false });
+    document.addEventListener('touchend', handleUp);
+  };
+
+  const onMouseDown = (e: { clientX: number; clientY: number }, id: string) => {
+    beginSwipe(e.clientX, e.clientY, id);
+  };
+
+  /* ---------- 原生 touchstart：WebView 里尽早接管横滑 ---------- */
+  useEffect(() => {
+    const container = document.getElementById('message-list-container');
+    if (!container) return;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      const target = e.target as HTMLElement;
+      const card = target.closest('[data-message-id]') as HTMLElement | null;
+      if (!card) return;
+      const id = card.getAttribute('data-message-id');
+      if (!id) return;
+      // 不在 touchstart 阶段 preventDefault，避免阻断列表纵向滚动
+      beginSwipe(e.touches[0].clientX, e.touches[0].clientY, id);
+    };
+
+    container.addEventListener('touchstart', handleTouchStart, { passive: false });
+    return () => {
+      container.removeEventListener('touchstart', handleTouchStart);
+    };
+  }, [messages, pinnedIds, filter, keyword]);
+
   useEffect(() => {
     // 等待用户数据加载完成
     if (userLoading) return;
@@ -285,19 +504,26 @@ export default function Messages() {
     });
   }, [messages, filter, keyword]);
 
+  const pinnedMessages = useMemo(
+    () => filteredMessages.filter((m) => pinnedIds.has(m.id)),
+    [filteredMessages, pinnedIds],
+  );
+
   const groups = useMemo(() => {
     const order = ['今天', '昨天', '更早'];
     const map = new Map<string, MessageItem[]>();
-    filteredMessages.forEach((m) => {
-      const label = dayLabel(m.createdAt);
-      const list = map.get(label);
-      if (list) list.push(m);
-      else map.set(label, [m]);
-    });
+    filteredMessages
+      .filter((m) => !pinnedIds.has(m.id))
+      .forEach((m) => {
+        const label = dayLabel(m.createdAt);
+        const list = map.get(label);
+        if (list) list.push(m);
+        else map.set(label, [m]);
+      });
     return order
       .filter((label) => map.has(label))
       .map((label) => ({ label, items: map.get(label) as MessageItem[] }));
-  }, [filteredMessages]);
+  }, [filteredMessages, pinnedIds]);
 
   const filters: Array<{ key: FilterKey; label: string; count: number }> = [
     { key: 'all', label: '全部', count: messages.length },
@@ -317,6 +543,128 @@ export default function Messages() {
     loading || !classId
       ? '班级通知与动态'
       : `${messages.length} 条消息${unreadCount > 0 ? ` · ${unreadCount} 条未读` : ''}`;
+
+  const renderMessageCard = (message: MessageItem) => {
+    const style = typeStyles[message.type] || fallbackStyle;
+    const Icon = style.icon;
+    const badge = statusBadge(message);
+    const deadline = deadlineText(message.ackDeadline);
+    const pinned = pinnedIds.has(message.id);
+    const deletable = canDeleteMessage(message);
+    const progress =
+      message.requireAck && memberCount > 0
+        ? Math.min(100, Math.round(((message.ackCount || 0) / memberCount) * 100))
+        : null;
+
+    return (
+      <div key={message.id} className="relative w-full overflow-hidden rounded-[16px]">
+        {/* 左滑后露出的操作区 */}
+        <div className="absolute inset-y-0 right-0 flex flex-row">
+          <button
+            type="button"
+            onClick={() => handleTogglePin(message.id)}
+            className="flex w-[60px] flex-col items-center justify-center gap-1 bg-[#2563EB] font-body text-[11px] font-medium text-white active:opacity-90"
+          >
+            <Pin className="h-[18px] w-[18px]" strokeWidth={2} />
+            <span className="leading-tight">{pinned ? '取消置顶' : '置顶'}</span>
+          </button>
+          {deletable && (
+            <button
+              type="button"
+              onClick={() => setPendingDelete(message)}
+              className="flex w-[60px] flex-col items-center justify-center gap-1 bg-[#EF4444] font-body text-[11px] font-medium text-white active:opacity-90"
+            >
+              <Trash2 className="h-[18px] w-[18px]" strokeWidth={2} />
+              <span className="leading-tight">删除</span>
+            </button>
+          )}
+        </div>
+
+        <div
+          id={`mc-${message.id}`}
+          data-message-id={message.id}
+          onMouseDown={(e) => onMouseDown(e, message.id)}
+          className={`relative box-border w-full cursor-pointer rounded-[16px] border p-3.5 shadow-[0px_2px_10px_0px_rgba(15,23,42,0.04)] ${
+            message.isRead
+              ? 'border-[#EEF0F3] bg-[#FFFFFF]'
+              : 'border-[#DBEAFE] bg-[#F5F9FF]'
+          }`}
+        >
+          <div className="flex flex-row gap-3">
+            <div
+              className={`box-border flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${style.bg}`}
+            >
+              <Icon className={`h-[20px] w-[20px] ${style.color}`} strokeWidth={2} />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-row items-start gap-2">
+                <div className="relative min-w-0 flex-1">
+                  {/* 未读红点绝对定位，不占位，保证标题与正文/时间左对齐 */}
+                  {!message.isRead && (
+                    <span className="absolute -left-3 top-[6px] h-2 w-2 rounded-full bg-[#EF4444]" />
+                  )}
+                  <div
+                    className={`min-w-0 truncate font-body text-[14px] ${
+                      message.isRead
+                        ? 'font-medium text-[#374151]'
+                        : 'font-semibold text-[#111827]'
+                    }`}
+                  >
+                    {message.title}
+                  </div>
+                </div>
+                {pinned && (
+                  <span className="shrink-0 rounded-full bg-[#EFF4FF] px-2 py-[3px] font-body text-[10px] font-medium text-[#0062FF]">
+                    置顶
+                  </span>
+                )}
+                {badge && (
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-[3px] font-body text-[10px] font-medium ${badge.cls}`}
+                  >
+                    {badge.text}
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-1 truncate font-body text-[12px] text-[#6B7280]">
+                {message.content}
+              </div>
+
+              <div className="mt-2 flex min-w-0 flex-row items-center gap-1.5 font-body text-[11px] text-[#9CA3AF]">
+                <span className="shrink-0 text-[#6B7280]">{style.label}</span>
+                <span>·</span>
+                <span className="truncate">{message.publisher?.name || '未知'}</span>
+                <span>·</span>
+                <span className="shrink-0">{formatTime(message.createdAt)}</span>
+                {deadline && (
+                  <>
+                    <span>·</span>
+                    <span className="shrink-0 text-[#EA580C]">{deadline}</span>
+                  </>
+                )}
+              </div>
+
+              {progress !== null && (
+                <div className="mt-2 flex flex-row items-center gap-2">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E5E7EB]">
+                    <div
+                      className="h-full rounded-full bg-[#0062FF]"
+                      style={{ width: `${progress}%` }}
+                    />
+                  </div>
+                  <span className="shrink-0 font-data text-[10px] text-[#6B7280]">
+                    已签 {message.ackCount || 0}/{memberCount}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <PhoneFrame className="bg-[#F5F7FA]" scrollerRef={scrollerRef}>
@@ -359,7 +707,7 @@ export default function Messages() {
               <BackButton
                 variant={darkInk ? 'light' : 'dark'}
                 className={cn(
-                  'pointer-events-auto absolute left-3.5 h-10 w-10 rounded-full border transition-colors duration-300',
+                  'pointer-events-auto absolute left-3.5 h-11 w-11 rounded-full border transition-colors duration-300 [&_svg]:h-7 [&_svg]:w-7',
                   darkInk
                     ? 'border-black/10 bg-transparent text-[#1A1F2C]'
                     : 'border-white/30 bg-white/[0.18] text-white backdrop-blur-sm'
@@ -378,13 +726,13 @@ export default function Messages() {
                   aria-label="发通知"
                   onClick={() => navigate('/publish-message')}
                   className={cn(
-                    'pointer-events-auto absolute right-3.5 flex h-10 w-10 items-center justify-center rounded-full border transition-colors duration-300',
+                    'pointer-events-auto absolute right-3.5 flex h-11 w-11 items-center justify-center rounded-full border transition-colors duration-300',
                     darkInk
                       ? 'border-black/10 bg-transparent text-[#1A1F2C]'
                       : 'border-white/30 bg-white/[0.18] text-white backdrop-blur-sm'
                   )}
                 >
-                  <Megaphone className="h-5 w-5" strokeWidth={2.2} />
+                  <Megaphone className="h-[22px] w-[22px]" strokeWidth={2.2} />
                 </button>
               )}
             </div>
@@ -470,7 +818,7 @@ export default function Messages() {
           </div>
 
           {/* 消息列表：跟随整页滚动 */}
-          <div className="mt-3 flex w-full flex-1 flex-col">
+          <div id="message-list-container" className="mt-3 flex w-full flex-1 flex-col">
           {loading ? (
             <div className="flex w-full flex-col gap-3">
               <SkeletonCard />
@@ -486,7 +834,7 @@ export default function Messages() {
             >
               加载失败，点击重试
             </button>
-          ) : groups.length === 0 ? (
+          ) : pinnedMessages.length === 0 && groups.length === 0 ? (
             <div className="flex w-full flex-col items-center gap-2 py-16">
               <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#EEF2F7]">
                 <Inbox className="h-7 w-7 text-[#9CA3AF]" strokeWidth={1.6} />
@@ -506,105 +854,42 @@ export default function Messages() {
               )}
             </div>
           ) : (
-            groups.map((group) => (
-              <div key={group.label} className="mb-4 flex w-full flex-col gap-2">
-                <div className="px-1 font-body text-[12px] font-semibold text-[#6B7280]">
-                  {group.label}
+            <>
+              {pinnedMessages.length > 0 && (
+                <div className="mb-4 flex w-full flex-col gap-2">
+                  <div className="flex flex-row items-center gap-1 px-1 font-body text-[12px] font-semibold text-[#6B7280]">
+                    <Pin className="h-3 w-3 text-[#2563EB]" strokeWidth={2} />
+                    置顶
+                  </div>
+                  {pinnedMessages.map(renderMessageCard)}
                 </div>
-                {group.items.map((message) => {
-                  const style = typeStyles[message.type] || fallbackStyle;
-                  const Icon = style.icon;
-                  const badge = statusBadge(message);
-                  const deadline = deadlineText(message.ackDeadline);
-                  const progress =
-                    message.requireAck && memberCount > 0
-                      ? Math.min(100, Math.round(((message.ackCount || 0) / memberCount) * 100))
-                      : null;
-                  return (
-                    <div
-                      key={message.id}
-                      onClick={() => navigate(`/message-detail/${message.id}`)}
-                      className={`relative box-border w-full cursor-pointer rounded-[16px] border p-3.5 shadow-[0px_2px_10px_0px_rgba(15,23,42,0.04)] transition-opacity active:opacity-80 ${
-                        message.isRead
-                          ? 'border-[#EEF0F3] bg-[#FFFFFF]'
-                          : 'border-[#DBEAFE] bg-[#F5F9FF]'
-                      }`}
-                    >
-                      <div className="flex flex-row gap-3">
-                        <div
-                          className={`box-border flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${style.bg}`}
-                        >
-                          <Icon className={`h-[20px] w-[20px] ${style.color}`} strokeWidth={2} />
-                        </div>
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-row items-start gap-2">
-                            <div className="relative min-w-0 flex-1">
-                              {/* 未读红点绝对定位，不占位，保证标题与正文/时间左对齐 */}
-                              {!message.isRead && (
-                                <span className="absolute -left-3 top-[6px] h-2 w-2 rounded-full bg-[#EF4444]" />
-                              )}
-                              <div
-                                className={`min-w-0 truncate font-body text-[14px] ${
-                                  message.isRead
-                                    ? 'font-medium text-[#374151]'
-                                    : 'font-semibold text-[#111827]'
-                                }`}
-                              >
-                                {message.title}
-                              </div>
-                            </div>
-                            {badge && (
-                              <span
-                                className={`shrink-0 rounded-full px-2 py-[3px] font-body text-[10px] font-medium ${badge.cls}`}
-                              >
-                                {badge.text}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="mt-1 truncate font-body text-[12px] text-[#6B7280]">
-                            {message.content}
-                          </div>
-
-                          <div className="mt-2 flex min-w-0 flex-row items-center gap-1.5 font-body text-[11px] text-[#9CA3AF]">
-                            <span className="shrink-0 text-[#6B7280]">{style.label}</span>
-                            <span>·</span>
-                            <span className="truncate">{message.publisher?.name || '未知'}</span>
-                            <span>·</span>
-                            <span className="shrink-0">{formatTime(message.createdAt)}</span>
-                            {deadline && (
-                              <>
-                                <span>·</span>
-                                <span className="shrink-0 text-[#EA580C]">{deadline}</span>
-                              </>
-                            )}
-                          </div>
-
-                          {progress !== null && (
-                            <div className="mt-2 flex flex-row items-center gap-2">
-                              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E5E7EB]">
-                                <div
-                                  className="h-full rounded-full bg-[#0062FF]"
-                                  style={{ width: `${progress}%` }}
-                                />
-                              </div>
-                              <span className="shrink-0 font-data text-[10px] text-[#6B7280]">
-                                已签 {message.ackCount || 0}/{memberCount}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ))
+              )}
+              {groups.map((group) => (
+                <div key={group.label} className="mb-4 flex w-full flex-col gap-2">
+                  <div className="px-1 font-body text-[12px] font-semibold text-[#6B7280]">
+                    {group.label}
+                  </div>
+                  {group.items.map(renderMessageCard)}
+                </div>
+              ))}
+            </>
           )}
           </div>
         </main>
       </div>
+
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title="删除通知"
+        description="删除后全班成员都将看不到这条通知，且无法恢复。"
+        confirmText="删除"
+        danger
+        loading={deleting}
+        onCancel={() => {
+          if (!deleting) setPendingDelete(null);
+        }}
+        onConfirm={handleDeleteMessage}
+      />
     </PhoneFrame>
   );
 }

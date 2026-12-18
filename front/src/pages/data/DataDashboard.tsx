@@ -1758,7 +1758,7 @@ export default function DataDashboard() {
               </button>
             </div>
             <div className="text-center font-body text-[10px] text-[#94A3B8]">
-              报表支持导出 Excel / PDF · 数据每 5 分钟自动刷新
+              学期报表覆盖整个学期，不受上方统计范围影响 · 支持导出 Excel / PDF
             </div>
           </div>
         </div>

@@ -6,7 +6,7 @@ import { NotificationSchedulerService } from './notification-scheduler.service';
 import { PushService } from '../push/push.service';
 
 /** 私密消息类型：仅预置了已读记录的接收人可见（活动报名结果、活动开始提醒、截止提醒、作业催交、作业驳回） */
-const PRIVATE_MESSAGE_TYPES = [
+export const PRIVATE_MESSAGE_TYPES = [
   'activity_result',
   'activity_start',
   'deadline_reminder',
@@ -227,10 +227,33 @@ export class MessagesService {
         ackCount: m._count.message_acks,
         readCount: readCountMap.get(m.id) || 0,
         createdAt: m.created_at,
+        // 系统生成的消息（关联业务对象）不允许删除，前端据此隐藏删除入口
+        sourceType: m.source_type,
       })),
       memberCount,
       pagination: { page: pageNum, pageSize: pageSizeNum, total, totalPages: Math.ceil(total / pageSizeNum) },
     };
+  }
+
+  /** 删除手动发布的通知；系统生成的消息保留，避免影响业务记录 */
+  async remove(classId: string, id: string) {
+    const message = await this.prisma.messages.findFirst({
+      where: { id, class_id: classId },
+      select: { id: true, type: true, source_type: true },
+    });
+    if (!message) {
+      throw new NotFoundException('通知不存在');
+    }
+    if (message.source_type || PRIVATE_MESSAGE_TYPES.includes(message.type)) {
+      throw new BadRequestException('系统生成的消息不支持删除');
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.deadline_reminder_log.deleteMany({ where: { message_id: id } }),
+      this.prisma.messages.delete({ where: { id } }),
+    ]);
+
+    return { success: true };
   }
 
   async getUnreadCount(classId: string, userId: string) {

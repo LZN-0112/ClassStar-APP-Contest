@@ -1,6 +1,7 @@
 import PhoneFrame from '@/components/layout/PhoneFrame';
 import StatusBar from '@/components/layout/StatusBar';
 import BottomSheet from '@/components/ui/BottomSheet';
+import ProfileEditSheet from '@/components/profile/ProfileEditSheet';
 import { isNative } from '@/lib/capacitor';
 import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
 import { useCurrentUser, setCurrentOrg, getCurrentOrgId, type MyOrgItem } from '@/hooks/useCurrentUser';
@@ -10,30 +11,30 @@ import {
   Bell,
   Camera,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   ClipboardCheck,
   Clock,
   Edit3,
   Flag,
   Headphones,
-  HelpCircle,
-  Image,
   Library,
   LogOut,
   Megaphone,
   Pencil,
   Settings,
   ShieldCheck,
-  Star,
   Trophy,
   User,
   Vote,
   Wallet,
 } from 'lucide-react';
-import { ReactNode, useEffect, useState } from 'react';
+import { ChangeEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { api } from '@/lib/api';
+import { api, resolveFileUrl } from '@/lib/api';
+import { compressImage } from '@/lib/image';
 
 /* ─── 容错：接口返回异常时回退为空数组，避免整页崩溃 ─── */
 function toOrgList(res: unknown): MyOrgItem[] {
@@ -68,13 +69,9 @@ interface Badge {
 }
 
 function getBadges(isCommittee: boolean): Badge[] {
-  const badges: Badge[] = [
-    { icon: <Star className="h-4 w-4" strokeWidth={2} />, label: '活跃成员', color: 'text-[#F59E0B]', bg: 'bg-[#FEF3C7]' },
-  ];
-  if (isCommittee) {
-    badges.push({ icon: <Trophy className="h-4 w-4" strokeWidth={2} />, label: '班委', color: 'text-[#EF4444]', bg: 'bg-[#FEE2E2]' });
-  }
-  return badges;
+  // 只展示真实身份：活跃度没有后端数据支撑，不再写死「活跃成员」
+  if (!isCommittee) return [];
+  return [{ icon: <Trophy className="h-4 w-4" strokeWidth={2} />, label: '班委', color: 'text-[#EF4444]', bg: 'bg-[#FEE2E2]' }];
 }
 
 /* ─── QuickAccess 组件 ─── */
@@ -157,10 +154,10 @@ const QUICK_ACCESS_ITEMS: {
 ];
 
 const SERVICE_ITEMS = [
-  { label: '班费台账', path: '/fee-ledger', icon: <Wallet className="h-[18px] w-[18px]" strokeWidth={2} />, color: '#2563EB', bg: '#EFF6FF' },
-  { label: '投票与抽签', path: '/vote-list', icon: <Vote className="h-[18px] w-[18px]" strokeWidth={2} />, color: '#7C3AED', bg: '#F5F3FF' },
-  { label: '班级资料库', path: '/material-library', icon: <Library className="h-[18px] w-[18px]" strokeWidth={2} />, color: '#F59E0B', bg: '#FFF7ED' },
-  { label: '班级档案', path: '/class-archive', icon: <Archive className="h-[18px] w-[18px]" strokeWidth={2} />, color: '#059669', bg: '#ECFDF5' },
+  { label: '班费台账', path: '/fee-ledger', icon: <Wallet className="h-[22px] w-[22px]" strokeWidth={2} />, color: '#0EA5E9' },
+  { label: '投票与抽签', path: '/vote-list', icon: <Vote className="h-[22px] w-[22px]" strokeWidth={2} />, color: '#7C3AED' },
+  { label: '班级资料库', path: '/material-library', icon: <Library className="h-[22px] w-[22px]" strokeWidth={2} />, color: '#F59E0B' },
+  { label: '班级档案', path: '/class-archive', icon: <Archive className="h-[22px] w-[22px]" strokeWidth={2} />, color: '#059669' },
 ];
 
 /* ─── 最近动态项 ─── */
@@ -219,9 +216,6 @@ export default function PersonalCenter() {
   const { user } = useCurrentUser();
   const [navigating, setNavigating] = useState<string | null>(null);
   const [showEditModal, setShowEditModal] = useState(false);
-  const [editingField, setEditingField] = useState<'name' | 'avatar' | 'background' | null>(null);
-  const [newName, setNewName] = useState('');
-  const [saving, setSaving] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [bio, setBio] = useState('');
   const [editingBio, setEditingBio] = useState(false);
@@ -246,8 +240,10 @@ export default function PersonalCenter() {
   const [myOrgs, setMyOrgs] = useState<MyOrgItem[]>([]);
   const [orgLoading, setOrgLoading] = useState(false);
   const [showOrgSheet, setShowOrgSheet] = useState(false);
-  const [showServiceSheet, setShowServiceSheet] = useState(false);
   const [showTodoSheet, setShowTodoSheet] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [avatarOverride, setAvatarOverride] = useState<string | null>(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
 
   const loadMyOrgs = () => {
     setOrgLoading(true);
@@ -373,7 +369,6 @@ export default function PersonalCenter() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowEditModal(false);
-        setEditingField(null);
         setEditingBio(false);
       }
     };
@@ -387,8 +382,8 @@ export default function PersonalCenter() {
   const displayRole = user?.role ?? '学生';
   const displayClassName = user?.className ?? '未加入班级';
   const displayStudentId = user?.studentId ?? '未设置';
-  const displayAvatar = user?.avatar;
-  const displayBackgroundImage = user?.backgroundImage;
+  const displayAvatar = resolveFileUrl(avatarOverride ?? user?.avatar);
+  const displayBackgroundImage = resolveFileUrl(user?.backgroundImage);
 
   const currentOrg = myOrgs.find((org) => org.id === getCurrentOrgId()) || myOrgs[0];
 
@@ -422,9 +417,47 @@ export default function PersonalCenter() {
     navigate(path);
   };
 
-  const handleServiceNavigate = (path: string) => {
-    setShowServiceSheet(false);
-    navigate(path);
+  // 头像相机图标：压缩后直接上传，避免原图 base64 造成的卡顿
+  const handleAvatarChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast.error('请选择图片文件');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('图片大小不能超过5MB');
+      return;
+    }
+    setAvatarUploading(true);
+    try {
+      const blob = await compressImage(file, { maxWidth: 512, maxHeight: 512, square: true });
+      const formData = new FormData();
+      formData.append('file', new File([blob], 'avatar.jpg', { type: 'image/jpeg' }));
+      const res = await api.post('/settings/profile/avatar', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const url = res.data?.data?.avatar || res.data?.avatar || '';
+      if (url) {
+        setAvatarOverride(url);
+        const cached = localStorage.getItem('currentUser');
+        if (cached) {
+          try {
+            const next = JSON.parse(cached);
+            next.avatar = url;
+            localStorage.setItem('currentUser', JSON.stringify(next));
+          } catch {
+            // 缓存损坏时忽略，下次进入会重新拉取
+          }
+        }
+      }
+      toast.success('头像修改成功');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '修改失败');
+    } finally {
+      setAvatarUploading(false);
+    }
   };
 
   const settingRows = [
@@ -435,10 +468,7 @@ export default function PersonalCenter() {
       icon: <User className="h-[18px] w-[18px]" strokeWidth={2} />,
       color: '#2563EB',
       bg: '#EBF3FF',
-      onTap: () => {
-        setEditingField(null);
-        setShowEditModal(true);
-      },
+      onTap: () => setShowEditModal(true),
     },
     {
       key: 'security',
@@ -458,88 +488,7 @@ export default function PersonalCenter() {
       bg: '#FFF7ED',
       onTap: () => navigate('/notification-settings'),
     },
-    {
-      key: 'help',
-      label: '帮助与关于',
-      value: '帮助反馈 · 版本',
-      icon: <HelpCircle className="h-[18px] w-[18px]" strokeWidth={2} />,
-      color: '#64748B',
-      bg: '#F1F5F9',
-      onTap: () => navigate('/help-feedback'),
-    },
   ];
-
-  const handleEditName = () => {
-    setEditingField('name');
-    setNewName(displayName);
-  };
-
-  const handleSaveName = async () => {
-    if (!newName.trim() || newName.length < 2) {
-      toast.error('姓名至少需要2个字符');
-      return;
-    }
-    setSaving(true);
-    try {
-      await api.put('/settings/profile', { name: newName.trim() });
-      toast.success('姓名修改成功');
-      setShowEditModal(false);
-      setEditingField(null);
-      window.location.reload();
-    } catch (error: any) {
-      toast.error(error?.response?.data?.message || '修改失败');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) { toast.error('请选择图片文件'); return; }
-    if (file.size > 5 * 1024 * 1024) { toast.error('图片大小不能超过5MB'); return; }
-
-    setSaving(true);
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      const base64 = event.target?.result as string;
-      try {
-        await api.put('/settings/profile', { avatar: base64 });
-        toast.success('头像修改成功');
-        setShowEditModal(false);
-        setEditingField(null);
-        window.location.reload();
-      } catch (error: any) {
-        toast.error(error?.response?.data?.message || '修改失败');
-        setSaving(false);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleBackgroundUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) { toast.error('请选择图片文件'); return; }
-    if (file.size > 5 * 1024 * 1024) { toast.error('图片大小不能超过5MB'); return; }
-
-    setSaving(true);
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      const base64 = event.target?.result as string;
-      try {
-        await api.put('/settings/profile', { backgroundImage: base64 });
-        toast.success('背景图修改成功');
-        setShowEditModal(false);
-        setEditingField(null);
-        window.location.reload();
-      } catch (error: any) {
-        toast.error(error?.response?.data?.message || '修改失败');
-        setSaving(false);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
 
   const handleSaveBio = async () => {
     try {
@@ -594,20 +543,30 @@ export default function PersonalCenter() {
                     </div>
                   )}
                 </div>
-                {/* 相机图标 */}
+                {/* 相机图标：直接选图上传头像 */}
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    // 打开「编辑资料」菜单（头像/背景图入口都在菜单内）
-                    setEditingField(null);
-                    setShowEditModal(true);
+                    avatarInputRef.current?.click();
                   }}
-                  className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full bg-blue-500 text-white shadow-md transition-opacity active:opacity-70"
+                  disabled={avatarUploading}
+                  className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full bg-blue-500 text-white shadow-md transition-opacity active:opacity-70 disabled:opacity-70"
                   aria-label="更换头像"
                 >
-                  <Camera className="h-4 w-4" strokeWidth={2} />
+                  {avatarUploading ? (
+                    <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  ) : (
+                    <Camera className="h-4 w-4" strokeWidth={2} />
+                  )}
                 </button>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleAvatarChange}
+                />
               </div>
 
               {/* 名字和班级信息 */}
@@ -643,6 +602,33 @@ export default function PersonalCenter() {
           <div
             className={`pointer-events-none absolute bottom-0 left-0 h-32 w-full bg-gradient-to-t from-white/60 via-white/30 to-transparent transition-opacity duration-500 ease-in-out ${isExpanded ? 'opacity-100' : 'opacity-0'}`}
           />
+
+          {/* 展开提示：明确告知蓝色区域可点击 */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsExpanded(!isExpanded);
+              if (isExpanded) setEditingBio(false);
+            }}
+            className={`absolute left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[10px] font-medium backdrop-blur-sm transition-all duration-300 active:opacity-70 ${
+              isExpanded
+                ? 'bottom-2 border-[#E5E7EB] bg-white/80 text-[#4B5563]'
+                : 'bottom-3 border-white/30 bg-white/20 text-white'
+            }`}
+          >
+            {isExpanded ? (
+              <>
+                收起
+                <ChevronDown className="h-3 w-3" strokeWidth={2.5} />
+              </>
+            ) : (
+              <>
+                展开查看简介
+                <ChevronUp className="h-3 w-3" strokeWidth={2.5} />
+              </>
+            )}
+          </button>
 
           {/* 成就徽章 */}
           <div
@@ -760,7 +746,7 @@ export default function PersonalCenter() {
             </button>
           </div>
 
-          {/* 2 快捷入口 + 全部服务 */}
+          {/* 2 快捷入口：8 个服务直接铺开，不再用「全部服务」弹窗 */}
           <div className="box-border flex w-full flex-col rounded-xl bg-white p-4 shadow-soft">
             <div className="grid w-full grid-cols-4 gap-y-4">
               {QUICK_ACCESS_ITEMS.map((item) => (
@@ -774,18 +760,17 @@ export default function PersonalCenter() {
                   badge={item.todoKey ? todo[item.todoKey] : 0}
                 />
               ))}
+              {SERVICE_ITEMS.map((item) => (
+                <QuickAccess
+                  key={item.path}
+                  icon={item.icon}
+                  color={item.color}
+                  label={item.label}
+                  onClick={() => handleQuickAccess(item.path, item.label)}
+                  loading={navigating === item.label}
+                />
+              ))}
             </div>
-            <button
-              type="button"
-              onClick={() => setShowServiceSheet(true)}
-              className="mt-3 flex w-full items-center gap-2 border-t border-[#F3F4F6] pt-3 text-left"
-            >
-              <span className="shrink-0 text-[11px] font-semibold text-[#475569]">全部服务</span>
-              <span className="min-w-0 flex-1 truncate text-[10px] text-[#9CA3AF]">
-                班费 · 投票抽签 · 资料库 · 班级档案
-              </span>
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#CBD5E1]" strokeWidth={2} />
-            </button>
           </div>
 
           {/* 3 我的组织：仅当前组织一行 */}
@@ -916,28 +901,6 @@ export default function PersonalCenter() {
         </div>
       </BottomSheet>
 
-      {/* 全部服务 */}
-      <BottomSheet open={showServiceSheet} onClose={() => setShowServiceSheet(false)} title="全部服务">
-        <div className="grid grid-cols-4 gap-y-5 px-5 pb-4 pt-1">
-          {SERVICE_ITEMS.map((item) => (
-            <button
-              key={item.path}
-              type="button"
-              onClick={() => handleServiceNavigate(item.path)}
-              className="flex flex-col items-center gap-2"
-            >
-              <span
-                className="flex h-11 w-11 items-center justify-center rounded-xl"
-                style={{ backgroundColor: item.bg, color: item.color }}
-              >
-                {item.icon}
-              </span>
-              <span className="text-[11px] font-medium text-[#1F2937]">{item.label}</span>
-            </button>
-          ))}
-        </div>
-      </BottomSheet>
-
       {/* 组织切换 */}
       <BottomSheet open={showOrgSheet} onClose={() => setShowOrgSheet(false)} title="我的组织">
         <div className="flex flex-col px-5 pb-3">
@@ -991,97 +954,8 @@ export default function PersonalCenter() {
         </div>
       </BottomSheet>
 
-      {/* 编辑弹窗 */}
-      <BottomSheet
-        open={showEditModal}
-        onClose={() => {
-          setShowEditModal(false);
-          setEditingField(null);
-        }}
-        title="编辑资料"
-        footer={
-          editingField === 'name' ? (
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => { setEditingField(null); setShowEditModal(false); }}
-                className="h-[48px] flex-1 rounded-[14px] bg-[#F2F5F9] font-body text-[15px]/[normal] font-semibold text-[#475569] active:opacity-80 disabled:opacity-50"
-                disabled={saving}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveName}
-                className="h-[48px] flex-1 rounded-[14px] bg-[linear-gradient(180deg,#2E7DFF_0%,#0062FF_100%)] font-body text-[15px]/[normal] font-semibold text-white shadow-[0_10px_20px_rgba(0,98,255,0.24)] active:opacity-90 disabled:opacity-50"
-                disabled={saving}
-              >
-                {saving ? '保存中...' : '保存'}
-              </button>
-            </div>
-          ) : undefined
-        }
-      >
-        {!editingField && (
-          <div className="flex flex-col gap-3 px-5 pb-2">
-            <button
-              type="button"
-              onClick={handleEditName}
-              className="flex items-center gap-3 rounded-[14px] border border-[#E5E7EB] p-4 text-left transition-colors active:bg-[#F7F9FC]"
-            >
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#DBEAFE]">
-                <Edit3 className="h-5 w-5 text-[#2563EB]" />
-              </div>
-              <div className="flex-1">
-                <div className="text-[14px] font-semibold text-[#1A1A1A]">修改姓名</div>
-                <div className="text-[12px] text-[#9CA3AF]">当前: {displayName}</div>
-              </div>
-              <ChevronRight className="h-5 w-5 text-[#9CA3AF]" />
-            </button>
-
-            <label className="flex cursor-pointer items-center gap-3 rounded-[14px] border border-[#E5E7EB] p-4 text-left transition-colors active:bg-[#F7F9FC]">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#DCFCE7]">
-                <Camera className="h-5 w-5 text-[#16A34A]" />
-              </div>
-              <div className="flex-1">
-                <div className="text-[14px] font-semibold text-[#1A1A1A]">更换头像</div>
-                <div className="text-[12px] text-[#9CA3AF]">点击选择图片</div>
-              </div>
-              <ChevronRight className="h-5 w-5 text-[#9CA3AF]" />
-              <input type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" disabled={saving} />
-            </label>
-
-            <label className="flex cursor-pointer items-center gap-3 rounded-[14px] border border-[#E5E7EB] p-4 text-left transition-colors active:bg-[#F7F9FC]">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F3E8FF]">
-                <Image className="h-5 w-5 text-[#9333EA]" />
-              </div>
-              <div className="flex-1">
-                <div className="text-[14px] font-semibold text-[#1A1A1A]">更换背景图</div>
-                <div className="text-[12px] text-[#9CA3AF]">点击选择图片</div>
-              </div>
-              <ChevronRight className="h-5 w-5 text-[#9CA3AF]" />
-              <input type="file" accept="image/*" onChange={handleBackgroundUpload} className="hidden" disabled={saving} />
-            </label>
-          </div>
-        )}
-
-        {editingField === 'name' && (
-          <div className="flex flex-col gap-4 px-5 pb-2">
-            <div>
-              <label className="mb-2 block text-[13px] font-medium text-[#4B5563]">姓名</label>
-              <input
-                type="text"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="请输入姓名"
-                className="w-full rounded-xl border border-[#E5E7EB] px-4 py-3 text-[14px] text-[#1A1A1A] focus:border-[#0062FF] focus:outline-none focus:ring-2 focus:ring-[#0062FF]/20"
-                maxLength={50}
-                autoFocus
-              />
-            </div>
-          </div>
-        )}
-      </BottomSheet>
+      {/* 编辑资料弹窗（与设置页共用） */}
+      <ProfileEditSheet open={showEditModal} onClose={() => setShowEditModal(false)} />
     </PhoneFrame>
   );
 }

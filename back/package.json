@@ -1,10 +1,10 @@
 {
   "name": "campus-class-assistant-api",
-  "version": "1.1.0",
+  "version": "1.1.4",
   "description": "校园班级事务智能管理助手后端 API",
   "author": "",
   "private": true,
-  "license": "AGPL-3.0",
+  "license": "MIT",
   "scripts": {
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",

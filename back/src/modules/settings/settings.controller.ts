@@ -2,11 +2,20 @@ import {
   Controller,
   Get,
   Put,
+  Post,
   Body,
   Query,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiConsumes,
+} from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { SettingsService } from './settings.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
@@ -47,6 +56,28 @@ export class SettingsController {
     @Body() dto: UpdateProfileDto,
   ) {
     return this.settingsService.updateProfile(userId, dto);
+  }
+
+  @Post('profile/avatar')
+  @ApiOperation({ summary: '上传当前用户头像（存对象存储，返回 URL）' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  uploadAvatar(
+    @CurrentUser('userId') userId: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.settingsService.uploadProfileImage(userId, 'avatar', file);
+  }
+
+  @Post('profile/background')
+  @ApiOperation({ summary: '上传当前用户背景图（存对象存储，返回 URL）' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  uploadBackground(
+    @CurrentUser('userId') userId: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.settingsService.uploadProfileImage(userId, 'backgroundImage', file);
   }
 
   @Get('recent-activities')

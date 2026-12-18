@@ -65,6 +65,8 @@ interface ParseResult {
   options: string[];
   fields: string[];
   duplicate?: DuplicateHomework | null;
+  /** 命中「修改通知」时的原通知：草稿会作为更正通知发布，原通知不动 */
+  correcting?: { id: string; title: string } | null;
 }
 
 interface QueryCard {
@@ -129,6 +131,7 @@ interface CachedChat {
   awaitingField: string | null;
   published: PublishedInfo | null;
   duplicate: DuplicateHomework | null;
+  correcting: { id: string; title: string } | null;
   input: string;
 }
 
@@ -210,6 +213,7 @@ const QUICK_ACTIONS = [
     icon: FileText,
     color: '#0062FF',
     bg: '#EAF2FF',
+    publish: true,
     sample: '发布数学作业，明天下午五点前交',
   },
   {
@@ -219,6 +223,7 @@ const QUICK_ACTIONS = [
     icon: CalendarDays,
     color: '#7C3AED',
     bg: '#F2EBFF',
+    publish: true,
     sample: '周五下午三点在报告厅开主题班会，30人',
   },
   {
@@ -228,6 +233,7 @@ const QUICK_ACTIONS = [
     icon: Megaphone,
     color: '#EA580C',
     bg: '#FFF4E8',
+    publish: true,
     sample: '发个通知说明天带身份证',
   },
   {
@@ -237,6 +243,7 @@ const QUICK_ACTIONS = [
     icon: Vote,
     color: '#0E9F6E',
     bg: '#E9F9F1',
+    publish: true,
     sample: '发起投票：春游去哪，选项公园、博物馆、周五截止',
   },
   {
@@ -246,6 +253,7 @@ const QUICK_ACTIONS = [
     icon: MapPin,
     color: '#DB2777',
     bg: '#FDEEF2',
+    publish: true,
     sample: '今天下午三点教室签到',
   },
   {
@@ -290,6 +298,9 @@ export default function AIAssistant() {
   const [awaitingField, setAwaitingField] = useState<string | null>(() => chatCache?.awaitingField ?? null);
   const [published, setPublished] = useState<PublishedInfo | null>(() => chatCache?.published ?? null);
   const [duplicate, setDuplicate] = useState<DuplicateHomework | null>(() => chatCache?.duplicate ?? null);
+  const [correcting, setCorrecting] = useState<{ id: string; title: string } | null>(
+    () => chatCache?.correcting ?? null,
+  );
   const [input, setInput] = useState(() => chatCache?.input ?? '');
   const [aiStatus, setAiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [recording, setRecording] = useState(false);
@@ -309,6 +320,12 @@ export default function AIAssistant() {
   const timerRef = useRef<number | null>(null);
 
   const busy = stage === 'parsing' || stage === 'publishing';
+  // 发布类入口和指令只对班委开放，普通成员只保留查询，避免点进去才提示无权限
+  const canPublish = useMemo(() => user?.roleLevel === 'owner' || user?.roleLevel === 'admin', [user]);
+  const visibleActions = useMemo(
+    () => QUICK_ACTIONS.filter((action) => canPublish || !('publish' in action)),
+    [canPublish],
+  );
 
   const speech = useSpeech({
     onFinal: (text) => {
@@ -366,9 +383,10 @@ export default function AIAssistant() {
       awaitingField,
       published,
       duplicate,
+      correcting,
       input,
     });
-  }, [messages, stage, intent, draft, aiFields, awaitingField, published, duplicate, input]);
+  }, [messages, stage, intent, draft, aiFields, awaitingField, published, duplicate, correcting, input]);
 
   // 顶部“在线”取自后端真实探测结果：进入页面查一次，之后每分钟刷新
   useEffect(() => {
@@ -420,8 +438,20 @@ export default function AIAssistant() {
     setAwaitingField(null);
     setPublished(null);
     setDuplicate(null);
+    setCorrecting(null);
     setInput('');
   }, [closeRecording, speech]);
+
+  // 普通成员提出发布/修改指令时立即说明权限，不再先出草稿再报错
+  const replyPublishDenied = useCallback(() => {
+    pushMessage({
+      role: 'assistant',
+      text: '发布作业、活动、通知、投票和发起签到需要班委权限。你可以直接问我：作业提交情况、签到出勤、班费余额、我的待办。',
+      options: ['作业提交情况', '签到情况', '班费余额', '我的待办'],
+    });
+    setAwaitingField(null);
+    setStage(draft.title?.trim() && !published ? 'draft' : 'awaiting');
+  }, [draft.title, published, pushMessage]);
 
   const submit = useCallback(
     async (raw: string) => {
@@ -434,6 +464,8 @@ export default function AIAssistant() {
       setStage('parsing');
 
       const compact = text.replace(/\s+/g, '');
+      // 新一轮发布指令会退出「更正通知」模式；只是继续改字段时保留更正标记
+      const startsNewPublish = /(发布|创建|发起|新建|重新发|再发|发个)/.test(compact);
       // 「催交刚刚发布的数学作业」也带“发布”二字，催交意图要优先走问答
       const urgeIntent = /(催交|催一下|催一催|催作业|催办)/.test(compact);
       // 带时间地点的“签到”（如“今天下午三点教室签到”）是发起签到，不是查询
@@ -477,6 +509,11 @@ export default function AIAssistant() {
           }
         }
 
+        if (!canPublish && COMMAND_HINT.test(compact)) {
+          replyPublishDenied();
+          return;
+        }
+
         const res = await api.post<ApiResponse<ParseResult>>('/ai/assistant/parse', {
           text,
           draft,
@@ -487,11 +524,18 @@ export default function AIAssistant() {
         const data = res.data?.data;
         if (!data) throw new Error('解析失败');
 
+        // 兜底：普通成员的说法被解析成发布类草稿时，同样直接说明权限
+        if (!canPublish && data.intent !== 'unknown') {
+          replyPublishDenied();
+          return;
+        }
+
         setIntent(data.intent);
         setDraft(data.draft || {});
         setAiFields(data.fields || []);
         setAwaitingField(data.missing?.[0] || null);
         setPublished(null);
+        setCorrecting(data.correcting || (startsNewPublish ? null : correcting));
 
         // 命中已发布的相似作业：先停在重复提示，不直接出发布按钮
         if (data.intent === 'homework' && data.duplicate) {
@@ -524,7 +568,7 @@ export default function AIAssistant() {
         setStage(published ? 'done' : draft.title?.trim() ? 'draft' : 'idle');
       }
     },
-    [awaitingField, classId, draft, intent, published, pushMessage, stage],
+    [awaitingField, canPublish, classId, correcting, draft, intent, published, pushMessage, replyPublishDenied, stage],
   );
 
   const startRecording = useCallback(async () => {
@@ -634,6 +678,7 @@ export default function AIAssistant() {
       setAiFields([]);
       setAwaitingField(null);
       setPublished(null);
+      setCorrecting(null);
       setMessages([]);
       setStage('draft');
       setHistoryOpen(false);
@@ -744,14 +789,21 @@ export default function AIAssistant() {
 
       setStage('publishing');
       try {
+        // 更正通知：标题加「更正」，正文标注原通知，原通知保持不变
+        const noticeTitle =
+          correcting && !/^更正/.test(draft.title.trim()) ? `更正：${draft.title.trim()}` : draft.title.trim();
+        const noticeContent = correcting
+          ? `【更正】原通知《${correcting.title}》内容有更新，请以下文为准：\n${draft.content.trim()}`
+          : draft.content.trim();
         await api.post(`/classes/${classId}/messages`, {
           type: 'notice',
-          title: draft.title.trim(),
-          content: draft.content.trim(),
+          title: noticeTitle,
+          content: noticeContent,
         });
-        setPublished({ intent: 'notice', title: draft.title });
+        setPublished({ intent: 'notice', title: noticeTitle });
         setStage('done');
-        toast.success('通知发布成功');
+        setCorrecting(null);
+        toast.success(correcting ? '更正通知发布成功' : '通知发布成功');
         void saveHistory('notice', draft.content.trim().slice(0, 40));
       } catch (error) {
         toast.error(error instanceof Error ? error.message : '发布失败，请重试');
@@ -864,6 +916,41 @@ export default function AIAssistant() {
     window.setTimeout(() => inputRef.current?.focus(), 120);
   };
 
+  // 点「修改标题/时间/地点」直接追问该字段，不再发给 AI 重新解析，避免草稿被清空
+  const beginFieldModify = (option: string) => {
+    if (busy) return;
+    const field =
+      option === '修改标题'
+        ? 'title'
+        : option === '修改地点'
+          ? 'location'
+          : intent === 'homework' || intent === 'vote'
+            ? 'deadline'
+            : 'eventDate';
+    setStage('awaiting');
+    setAwaitingField(field);
+    pushMessage({ role: 'user', text: option });
+    pushMessage({
+      role: 'assistant',
+      text:
+        field === 'title'
+          ? '新的标题是什么？直接发给我。'
+          : field === 'location'
+            ? '新的地点是什么？直接发给我。'
+            : '新的时间是什么？比如「明天晚上八点」。',
+    });
+    window.setTimeout(() => inputRef.current?.focus(), 120);
+  };
+
+  const handleOption = (option: string) => {
+    if (busy) return;
+    if (stage === 'awaiting' && (option === '修改标题' || option === '修改时间' || option === '修改地点')) {
+      beginFieldModify(option);
+      return;
+    }
+    void submit(option);
+  };
+
   const speak = (text: string) => {
     if (typeof window === 'undefined' || !window.speechSynthesis) {
       toast.error('当前设备不支持语音播报');
@@ -880,15 +967,12 @@ export default function AIAssistant() {
     void submit(input);
   };
 
-  const canPublish = useMemo(() => {
-    if (!user) return false;
-    return user.roleLevel === 'owner' || user.roleLevel === 'admin';
-  }, [user]);
-
   const empty = messages.length === 0 && stage === 'idle';
   // 已发布的草稿不再重复展示成“待发布”组件，避免和催交/查询结果同屏
   const showDraft =
-    (stage === 'draft' || stage === 'publishing') && !published && Boolean(draft.title?.trim());
+    (stage === 'draft' || stage === 'publishing' || stage === 'awaiting') &&
+    !published &&
+    Boolean(draft.title?.trim());
   const showSuccess = stage === 'done' && published;
   const showDuplicate = stage === 'duplicate' && Boolean(duplicate);
   const lastAssistantId = useMemo(() => {
@@ -935,23 +1019,31 @@ export default function AIAssistant() {
             showBack={false}
             scrollerRef={chatRef}
             aiStatus={aiStatus}
-            chips={[
-              {
-                label: '发布作业',
-                onClick: () => {
-                  setInput(QUICK_ACTIONS[0].sample);
-                  window.setTimeout(() => inputRef.current?.focus(), 80);
-                },
-              },
-              {
-                label: '发布活动',
-                onClick: () => {
-                  setInput(QUICK_ACTIONS[1].sample);
-                  window.setTimeout(() => inputRef.current?.focus(), 80);
-                },
-              },
-              { label: '催交作业', onClick: () => void submit('催一下没交作业的同学') },
-            ]}
+            chips={
+              canPublish
+                ? [
+                    {
+                      label: '发布作业',
+                      onClick: () => {
+                        setInput(QUICK_ACTIONS[0].sample);
+                        window.setTimeout(() => inputRef.current?.focus(), 80);
+                      },
+                    },
+                    {
+                      label: '发布活动',
+                      onClick: () => {
+                        setInput(QUICK_ACTIONS[1].sample);
+                        window.setTimeout(() => inputRef.current?.focus(), 80);
+                      },
+                    },
+                    { label: '催交作业', onClick: () => void submit('催一下没交作业的同学') },
+                  ]
+                : [
+                    { label: '班级周报', onClick: () => void submit('班级周报') },
+                    { label: '签到情况', onClick: () => void submit('最近签到情况怎么样') },
+                    { label: '作业提交', onClick: () => void submit('作业提交情况怎么样') },
+                  ]
+            }
             right={
               <div className="flex items-center gap-2">
                 <button
@@ -987,10 +1079,12 @@ export default function AIAssistant() {
                 </div>
 
                 <h2 className="mt-4 text-center text-[19px] font-semibold leading-snug tracking-tight text-[#0F1F3A]">
-                  说一句，就发布
+                  {canPublish ? '说一句，就发布' : '说一句，就能查'}
                 </h2>
                 <p className="mt-1.5 max-w-[248px] text-center text-[12px] leading-relaxed text-[#71839E]">
-                  发布作业、组织活动，或直接问提交率、谁还没交、帮我催交作业。
+                  {canPublish
+                    ? '发布作业、组织活动，或直接问提交率、谁还没交、帮我催交作业。'
+                    : '直接问作业提交、签到出勤、班费余额，或让我汇总一份班级周报。'}
                 </p>
 
                 <div className="mt-4 w-full rounded-[22px] border border-white bg-white/70 p-3 shadow-[0_20px_44px_-34px_rgba(10,40,90,0.55)] backdrop-blur-md">
@@ -998,8 +1092,8 @@ export default function AIAssistant() {
                     <span className="text-[12px] font-medium text-[#5A7093]">快捷入口</span>
                     <span className="text-[10.5px] text-[#A3B2C7]">点一下填入指令</span>
                   </div>
-                  <div className="grid grid-cols-4 gap-x-1 gap-y-2">
-                    {QUICK_ACTIONS.map((action) => {
+                  <div className={`grid gap-x-1 gap-y-2 ${canPublish ? 'grid-cols-4' : 'grid-cols-3'}`}>
+                    {visibleActions.map((action) => {
                       const Icon = action.icon;
                       const content = (
                         <>
@@ -1056,17 +1150,18 @@ export default function AIAssistant() {
                       <Sparkles className="h-3.5 w-3.5 text-white" />
                     </span>
                     <div className="max-w-[84%]">
-                      <div className="group relative rounded-[18px] rounded-tl-[6px] border border-white/90 bg-white/90 px-3.5 py-3 text-[13.5px] leading-relaxed text-[#1B2A44] shadow-[0_10px_24px_-20px_rgba(10,40,90,0.65)] backdrop-blur">
+                      <div className="rounded-[18px] rounded-tl-[6px] border border-white/90 bg-white/90 px-3.5 py-3 text-[13.5px] leading-relaxed text-[#1B2A44] shadow-[0_10px_24px_-20px_rgba(10,40,90,0.65)] backdrop-blur">
                         {message.text}
-                        <button
-                          type="button"
-                          aria-label="朗读"
-                          onClick={() => speak(message.text)}
-                          className="absolute -right-1 -top-3 flex h-7 w-7 items-center justify-center rounded-full border border-[#E4EDFF] bg-white text-[#7C93B5] opacity-70 shadow-sm transition hover:opacity-100 active:scale-95"
-                        >
-                          <Volume2 className="h-3.5 w-3.5" />
-                        </button>
                       </div>
+                      <button
+                        type="button"
+                        aria-label="朗读"
+                        onClick={() => speak(message.text)}
+                        className="mt-1 inline-flex items-center gap-1 rounded-full border border-[#E4EDFF] bg-white/80 px-2 py-0.5 text-[10.5px] font-medium text-[#7C93B5] active:scale-95"
+                      >
+                        <Volume2 className="h-3 w-3" />
+                        朗读
+                      </button>
                       {message.card ? <QueryCardView card={message.card} onOpen={(route) => navigate(route)} /> : null}
                       {message.urge ? (
                         <UrgeCardView
@@ -1083,7 +1178,7 @@ export default function AIAssistant() {
                               key={option}
                               type="button"
                               disabled={busy}
-                              onClick={() => void submit(option)}
+                              onClick={() => handleOption(option)}
                               className="rounded-full border border-[#CFE1FF] bg-[#F4F9FF] px-3 py-1.5 text-[12px] font-medium text-[#0B62E8] transition active:scale-95 disabled:opacity-50"
                             >
                               {option}
@@ -1211,6 +1306,12 @@ export default function AIAssistant() {
                     <DraftSummary intent={intent} draft={draft} aiFields={aiFields} emptyText="待补充" />
                   </div>
 
+                  {correcting ? (
+                    <p className="mt-3 rounded-[10px] bg-[#FFF7ED] px-3 py-2 text-[11.5px] leading-relaxed text-[#B45309]">
+                      将生成更正通知：原通知《{correcting.title}》不会被改动，发布会新增一条带「更正」标记的通知。
+                    </p>
+                  ) : null}
+
                   {!canPublish ? (
                     <p className="mt-3 rounded-[10px] bg-[#FFF7ED] px-3 py-2 text-[11.5px] text-[#B45309]">
                       当前身份仅可查看草稿，发布需要班委权限。
@@ -1229,13 +1330,18 @@ export default function AIAssistant() {
                     <button
                       type="button"
                       onClick={() => void publish()}
-                      disabled={stage === 'publishing' || !canPublish}
+                      disabled={stage === 'publishing' || stage === 'awaiting' || !canPublish}
                       className="flex h-10 flex-[1.4] items-center justify-center gap-1.5 rounded-[12px] bg-gradient-to-r from-[#0B6BFF] to-[#0050D8] text-[13px] font-medium text-white shadow-[0_12px_24px_-14px_rgba(0,98,255,0.95)] active:scale-[0.98] disabled:opacity-60"
                     >
                       {stage === 'publishing' ? (
                         <>
                           <Loader2 className="h-4 w-4 animate-spin" />
                           发布中…
+                        </>
+                      ) : stage === 'awaiting' ? (
+                        <>
+                          <Check className="h-4 w-4" />
+                          补充后再发布
                         </>
                       ) : (
                         <>
@@ -1288,7 +1394,13 @@ export default function AIAssistant() {
                     sendText();
                   }
                 }}
-                placeholder={stage === 'awaiting' ? '回答上面的问题，或直接补充…' : '描述要发布的内容…'}
+                placeholder={
+                  stage === 'awaiting'
+                    ? '回答上面的问题，或直接补充…'
+                    : canPublish
+                      ? '描述要发布的内容…'
+                      : '问我班级数据，比如作业提交情况…'
+                }
                 className="max-h-[88px] min-h-[40px] flex-1 resize-none bg-transparent px-1 py-2.5 text-[13.5px] leading-[20px] text-[#16243D] outline-none placeholder:text-[#9AAAC2]"
               />
               <button

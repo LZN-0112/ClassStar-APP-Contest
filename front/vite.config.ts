@@ -35,7 +35,7 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
         },
       },
-      allowedHosts: ['localhost', '127.0.0.1', '10.14.179.218'],
+      allowedHosts: ['localhost', '127.0.0.1', '10.14.179.218', '172.26.239.212'],
     },
     plugins: [
       react({

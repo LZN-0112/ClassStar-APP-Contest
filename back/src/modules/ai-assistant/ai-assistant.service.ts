@@ -58,6 +58,8 @@ export interface AssistantParseResult {
   fields: AssistantField[];
   /** 命中了已发布的相似作业：前端提示用户先确认，避免重复创建 */
   duplicate?: AssistantDuplicateHomework | null;
+  /** 要求修改通知时命中的原通知：前端提示将生成更正通知，原通知不做改动 */
+  correcting?: { id: string; title: string } | null;
 }
 
 export interface AssistantDuplicateHomework {
@@ -270,11 +272,15 @@ export class AiAssistantService {
   }
 
   async parse(userId: string, dto: ParseAssistantDto): Promise<AssistantParseResult> {
-    const inputDraft = this.normalizeDraft(dto.draft);
+    let inputDraft = this.normalizeDraft(dto.draft);
     const text = dto.text.trim();
     if (!text) throw new BadRequestException('请输入要发布的内容');
     // 多轮补齐时沿用上一轮确认的发布类型，避免短回答（如“公园、博物馆”）丢失意图
     const hint = this.normalizeIntent(dto.intent);
+
+    // 修改通知：以最近一条通知为底稿整理成新的更正通知，原通知保持原样
+    const correction = await this.resolveNoticeCorrection(userId, dto, text, inputDraft);
+    if (correction) inputDraft = correction.draft;
 
     let intent: AssistantIntent = 'unknown';
     let draft: AssistantDraft = { ...inputDraft };
@@ -300,8 +306,26 @@ export class AiAssistantService {
     }
 
     draft = this.normalizeDraft(draft as Record<string, unknown>);
+    // 改已有草稿的字段（如“标题改成数学练习”）时保持原发布类型，避免被新标题里的关键词带去别的类型
+    const editingField =
+      Boolean(inputDraft.title?.trim()) &&
+      hint !== 'unknown' &&
+      /(标题|名称|主题|时间|日期|地点|地址|截止|内容|正文|人数|选项)/.test(text) &&
+      /(改|换|调整)/.test(text);
+    if (editingField) intent = hint;
     if (intent === 'unknown') {
       intent = hint !== 'unknown' ? hint : this.inferIntentFromDraft(draft);
+    }
+    // 明确说“把 A 改成 B”时直接在正文上替换，避免整段通知被一句指令覆盖
+    if (correction) {
+      intent = 'notice';
+      const edited = this.applyNoticeEdit(draft.content || '', text);
+      if (edited) {
+        draft.content = edited;
+      } else if (!llm && /(修改|更改|把|改成|改为)/.test(draft.content || '')) {
+        draft.content = correction.draft.content;
+      }
+      if (!draft.title) draft.title = correction.title;
     }
     // 通知/签到标题允许省略，用默认标题兜底，避免为了标题多问一轮
     if (intent === 'notice' && !draft.title) draft.title = '班级通知';
@@ -326,7 +350,66 @@ export class AiAssistantService {
         ? await this.findDuplicateHomework(userId, dto.classId, draft.title, draft.deadline)
         : null;
 
-    return { intent, draft, missing, question, options, fields, duplicate };
+    return {
+      intent,
+      draft,
+      missing,
+      question,
+      options,
+      fields,
+      duplicate,
+      correcting: correction ? { id: correction.id, title: correction.title } : null,
+    };
+  }
+
+  /**
+   * 「修改通知」类指令：取最近一条通知作为更正底稿。
+   * 仅班委、且当前没有其他草稿时生效，避免把正常发布误当成更正。
+   */
+  private async resolveNoticeCorrection(
+    userId: string,
+    dto: ParseAssistantDto,
+    text: string,
+    draft: AssistantDraft,
+  ): Promise<{ id: string; title: string; draft: AssistantDraft } | null> {
+    if (
+      !/(修改|更正|更改|改一改|改成|改为).{0,10}(通知|公告)|(通知|公告).{0,12}(修改|更正|更改|改成|改为|改一改)/.test(
+        text,
+      )
+    ) {
+      return null;
+    }
+    const classId = dto.classId?.trim();
+    if (!classId || !this.isDraftEmpty(draft)) return null;
+    const member = await this.prisma.class_members.findFirst({
+      where: { class_id: classId, user_id: userId },
+      select: { role_level: true },
+    });
+    if (!member || (member.role_level !== 'owner' && member.role_level !== 'admin')) return null;
+    const notice = await this.prisma.messages.findFirst({
+      where: { class_id: classId, type: 'notice', status: 'published' },
+      orderBy: { created_at: 'desc' },
+      select: { id: true, title: true, content: true },
+    });
+    if (!notice) return null;
+    return {
+      id: notice.id,
+      title: notice.title,
+      draft: { title: notice.title, content: notice.content },
+    };
+  }
+
+  /** 把「把 A 改成 B」直接落到通知正文上；匹配不到返回 null，交给模型改写 */
+  private applyNoticeEdit(content: string, text: string): string | null {
+    const match = text.match(/(?:把|将)([\s\S]{1,40}?)(?:改成|改为|换成|换到|改到)([\s\S]{1,80})/);
+    if (!match) return null;
+    const from = match[1].replace(/[「」“”"'，。,.!！?？\s]/g, '').trim();
+    const to = match[2]
+      .trim()
+      .replace(/^(成|为)/, '')
+      .replace(/[。.!！?？；;\s]+$/g, '');
+    if (!from || !to || !content.includes(from)) return null;
+    return content.split(from).join(to).slice(0, 2000);
   }
 
   /* --------------------------- 班级数据问答 --------------------------- */
@@ -1000,16 +1083,15 @@ export class AiAssistantService {
     ]);
 
     const absent = Math.max(total - present - leaves, 0);
-    // 出勤率按“应到人数（扣除已批准请假）”计算，避免请假拉低出勤率
-    const expected = Math.max(total - leaves, 0);
-    const percent = expected ? Math.min(100, Math.round((present * 100) / expected)) : 0;
+    // 应到按班级人数计算，请假单独列出（已签到 + 请假 + 未签到 = 班级人数）
+    const percent = total ? Math.min(100, Math.round((present * 100) / total)) : 0;
     const timeText = this.formatDateTime(latest.start_time);
     const myStatus = mine ? '已签到' : leave ? '已请假' : '未签到';
 
     return {
       recognized: true,
       type: 'attendance_stats',
-      answer: `「${latest.title}」应到 ${expected} 人${
+      answer: `「${latest.title}」应到 ${total} 人${
         leaves ? `（请假 ${leaves} 人）` : ''
       }，已签到 ${present} 人、未签到 ${absent} 人，出勤率 ${percent}%。${
         isManager ? '' : `我的状态：${myStatus}。`
@@ -1019,7 +1101,7 @@ export class AiAssistantService {
         subtitle: `${latest.title}${timeText ? ` · ${timeText}` : ''}${
           latest.status === 'closed' ? ' · 已结束' : ''
         }`,
-        progress: { done: present, total: expected, percent },
+        progress: { done: present, total, percent },
         metrics: [
           { label: '已签到', value: `${present} 人` },
           { label: '请假', value: `${leaves} 人` },
@@ -1836,11 +1918,8 @@ export class AiAssistantService {
 
     const balance = Number(income._sum.amount ?? 0) - Number(expense._sum.amount ?? 0);
     const homeworkPercent = members ? Math.round((homeworkDone * 100) / members) : 0;
-    // 出勤率分母扣除已批准请假
-    const expectedAttendance = Math.max(members - leaveCount, 0);
-    const attendancePercent = expectedAttendance
-      ? Math.min(100, Math.round((presentCount * 100) / expectedAttendance))
-      : 0;
+    // 出勤率与作业/活动/投票同口径：分母为班级人数，请假单独列出
+    const attendancePercent = members ? Math.min(100, Math.round((presentCount * 100) / members)) : 0;
     const activityPercent = members ? Math.round((registered * 100) / members) : 0;
     const votePercent = members ? Math.round((Number(voteJoined) * 100) / members) : 0;
 
@@ -1850,7 +1929,7 @@ export class AiAssistantService {
     }
     if (attendance) {
       lines.push(
-        `签到「${attendance.title}」出勤 ${presentCount}/${expectedAttendance} 人（${attendancePercent}%${
+        `签到「${attendance.title}」出勤 ${presentCount}/${members} 人（${attendancePercent}%${
           leaveCount ? `，请假 ${leaveCount} 人` : ''
         }）`,
       );
@@ -2257,7 +2336,8 @@ export class AiAssistantService {
 
     if (intent === 'attendance') {
       if (!draft.location) {
-        const place = this.extractPlace(text);
+        // 先认「教室」「操场」等固定地点，再兜底解析「在 3 号楼 302」这类自定义地点
+        const place = this.extractPlace(text) || this.extractLocation(text);
         if (place) draft.location = place;
       }
       if (!draft.title) draft.title = draft.location ? `${draft.location}签到` : '班级签到';
@@ -2353,9 +2433,11 @@ export class AiAssistantService {
   }
 
   private extractTitle(text: string): string | undefined {
-    const explicit = text.match(/(?:标题|名称|名字)\s*(?:是|叫|为|[:：])?\s*([^，。,.\n]{2,30})/);
+    const explicit = text.match(
+      /(?:标题|名称|名字)\s*(?:是|叫|为|[:：]|改成|改为|换成|换为)?\s*([^，。,.\n]{2,30})/,
+    );
     if (explicit) return this.cleanTitle(explicit[1]);
-    const theme = text.match(/主题\s*(?:是|叫|为|[:：])\s*([^，。,.\n]{2,30})/);
+    const theme = text.match(/主题\s*(?:是|叫|为|[:：]|改成|改为|换成)\s*([^，。,.\n]{2,30})/);
     if (theme) return this.cleanTitle(theme[1]);
     // 「开主题班会」「组织秋游活动」这类没有显式标题的说法，取动词后的名词短语
     const implied = text.match(/(?:开|办|组织|举办)(?:一个|一次|一场|个)?\s*([^，。,.\n]{2,20}?(?:班会|活动|比赛|讲座|聚会|运动会|晚会))/);
@@ -2364,7 +2446,7 @@ export class AiAssistantService {
 
   private cleanTitle(text: string): string {
     return text
-      .replace(/^(叫|是|为|做|叫做)/, '')
+      .replace(/^(叫|是|为|做|叫做|改成|改为|换成)/, '')
       .replace(/[，。,.!！?？\s]+$/g, '')
       .trim()
       .slice(0, 50);
@@ -2372,7 +2454,7 @@ export class AiAssistantService {
 
   /** 「发个通知说明天带身份证」→「明天带身份证」 */
   private extractNoticeContent(text: string): string | undefined {
-    const explicit = text.match(/(?:内容|正文)\s*(?:是|为|[:：])\s*([\s\S]{1,1000})/);
+    const explicit = text.match(/(?:内容|正文)\s*(?:是|为|[:：]|改成|改为|换成)\s*([\s\S]{1,1000})/);
     if (explicit) return explicit[1].trim().slice(0, 2000);
 
     let rest = text
@@ -2441,7 +2523,9 @@ export class AiAssistantService {
   }
 
   private extractLocation(text: string): string | undefined {
-    const explicit = text.match(/(?:地点|地址)\s*(?:是|在|定在|为|[:：])?\s*([^，。,.\n]{2,26})/);
+    const explicit = text.match(
+      /(?:地点|地址)\s*(?:是|在|定在|为|[:：]|改成|改为|换到|改到)?\s*([^，。,.\n]{2,26})/,
+    );
     if (explicit) return this.cleanLocation(explicit[1]);
     const inline = text.match(/在([^，。,.\n]{2,26}?)(?=集合|举行|举办|开展|开|签到|，|,|。|$)/);
     if (inline) return this.cleanLocation(inline[1]);
@@ -2450,7 +2534,7 @@ export class AiAssistantService {
 
   private cleanLocation(text: string): string {
     return text
-      .replace(/^(地点|地址)?\s*(是|在|定在|为|[:：])?\s*/, '')
+      .replace(/^(地点|地址)?\s*(是|在|定在|为|[:：]|改成|改为|换到|改到)?\s*/, '')
       .replace(/(集合|举行|举办|开展|签到)$/, '')
       .replace(/[，。,.!！?？\s]+$/g, '')
       .trim()

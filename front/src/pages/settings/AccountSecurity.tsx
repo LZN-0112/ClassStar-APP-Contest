@@ -199,17 +199,17 @@ export default function AccountSecurity() {
                 >
                   <div
                     data-pencil-name="Group 账号绑定"
-                    className="box-border w-full h-[256px] shrink-0 relative"
+                    className="box-border w-full shrink-0 flex flex-col gap-2 justify-start items-start"
                   >
                     <div
                       data-pencil-name="Group Title"
-                      className="text-[11px]/[normal] box-border absolute left-0 top-0 text-[#4B5563] font-body font-semibold text-left [white-space:nowrap] [z-index:0]"
+                      className="text-[11px]/[normal] box-border text-[#4B5563] font-body font-semibold text-left [white-space:nowrap]"
                     >
                       账号绑定
                     </div>
                     <div
                       data-pencil-name="Card"
-                      className="box-border w-[345px] h-fit [box-shadow:0px_4px_16px_0px_#0000000D] absolute left-0 top-[24px] flex flex-col gap-0 p-[4px] justify-start items-start bg-[#FFFFFF] [border:1px_solid_#E5E7EB] rounded-lg [z-index:1]"
+                      className="box-border w-full h-fit [box-shadow:0px_4px_16px_0px_#0000000D] flex flex-col gap-0 p-[4px] justify-start items-start bg-[#FFFFFF] [border:1px_solid_#E5E7EB] rounded-lg"
                     >
                       <div
                         data-pencil-name="Row 修改密码"
@@ -280,8 +280,7 @@ export default function AccountSecurity() {
                       </div>
                       <div
                         data-pencil-name="Row 绑定手机"
-                        onClick={() => toast.info('手机号暂不支持自行修改，如需更换请联系班主任')}
-                        className="box-border w-full h-[56px] shrink-0 flex flex-row gap-[12px] p-[0px_12px] justify-start items-center cursor-pointer active:bg-[#F9FAFB]"
+                        className="box-border w-full h-[56px] shrink-0 flex flex-row gap-[12px] p-[0px_12px] justify-start items-center"
                       >
                         <div
                           data-pencil-name="Icon Container"
@@ -309,11 +308,16 @@ export default function AccountSecurity() {
                             ></path>
                           </svg>
                         </div>
-                        <div
-                          data-pencil-name="Label"
-                          className="text-[14px]/[normal] box-border text-[#1A1A1A] font-body font-medium text-left [white-space:nowrap]"
-                        >
-                          绑定手机
+                        <div className="box-border flex flex-col gap-[2px] justify-center items-start min-w-0">
+                          <div
+                            data-pencil-name="Label"
+                            className="text-[14px]/[normal] box-border text-[#1A1A1A] font-body font-medium text-left [white-space:nowrap]"
+                          >
+                            绑定手机
+                          </div>
+                          <div className="text-[11px]/[1.35] text-[#9CA3AF] font-body text-left">
+                            如需更换请联系班主任
+                          </div>
                         </div>
                         <div
                           className="box-border [flex:1_1_0] h-0 flex flex-row gap-0 justify-start items-start"
@@ -339,24 +343,6 @@ export default function AccountSecurity() {
                               已绑定
                             </div>
                           </div>
-                          <svg
-                            data-pencil-name="Icon-chevron-right"
-                            viewBox="0 0 24 24"
-                            preserveAspectRatio="none"
-                            xmlns="http://www.w3.org/2000/svg"
-                            className="box-border w-[24px] shrink-0 h-[24px] overflow-visible"
-                          >
-                            <path d="M9 18l6-6-6-6" fill="#00000000"></path>
-                            <path
-                              d="M9 18l6-6-6-6"
-                              fill="none"
-                              stroke="#4B5563"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              vectorEffect="non-scaling-stroke"
-                            ></path>
-                          </svg>
                         </div>
                       </div>
                       <div
@@ -402,14 +388,8 @@ export default function AccountSecurity() {
                               data-pencil-name="Text"
                               className={`text-[11px]/[normal] box-border font-body font-semibold text-left [white-space:nowrap] ${hasWechat ? 'text-[#FFFFFF]' : 'text-[#9CA3AF]'}`}
                             >
-                              {hasWechat ? '已绑定' : '未绑定'}
+                              {isWechatLoading ? '处理中' : hasWechat ? '已绑定' : '未绑定'}
                             </div>
-                          </div>
-                          <div
-                            data-pencil-name="Text 操作"
-                            className="text-[12px]/[normal] box-border text-[#0062FF] font-body font-medium text-left [white-space:nowrap]"
-                          >
-                            {isWechatLoading ? '处理中...' : hasWechat ? '解除' : '去绑定'}
                           </div>
                           <svg
                             data-pencil-name="Icon-chevron-right"
@@ -493,12 +473,6 @@ export default function AccountSecurity() {
                               {email ? '已绑定' : '未绑定'}
                             </div>
                           </div>
-                          <div
-                            data-pencil-name="Text 操作"
-                            className="text-[12px]/[normal] box-border text-[#0062FF] font-body font-medium text-left [white-space:nowrap]"
-                          >
-                            {email ? '更换' : '去绑定'}
-                          </div>
                           <svg
                             data-pencil-name="Icon-chevron-right"
                             viewBox="0 0 24 24"
@@ -533,14 +507,14 @@ export default function AccountSecurity() {
                     </div>
                     <div
                       data-pencil-name="Card"
-                      className="box-border w-[345px] h-fit shrink-0 flex flex-col gap-0 p-[4px] justify-start items-start bg-[#FEF2F2] [border:1px_solid_#FECACA] rounded-lg"
+                      className="box-border w-full h-fit shrink-0 flex flex-col gap-0 p-[4px] justify-start items-start bg-[#FFFFFF] [border:1px_solid_#E5E7EB] rounded-lg"
                     >
                       <button
                         type="button"
                         data-pencil-name="Row 退出登录"
                         disabled={isLoggingOut}
                         onClick={() => setShowLogoutConfirm(true)}
-                        className="box-border w-full h-[56px] shrink-0 flex flex-row gap-[12px] p-[0px_12px] justify-start items-center bg-transparent text-left"
+                        className="box-border w-full h-[56px] shrink-0 flex flex-row gap-[12px] p-[0px_12px] justify-start items-center bg-transparent text-left cursor-pointer active:bg-[#F9FAFB] rounded-md"
                       >
                         <div
                           data-pencil-name="Icon Container"
@@ -570,7 +544,7 @@ export default function AccountSecurity() {
                         </div>
                         <div
                           data-pencil-name="Label"
-                          className="text-[14px]/[normal] box-border text-[#991B1B] font-body font-medium text-left [white-space:nowrap]"
+                          className="text-[14px]/[normal] box-border text-[#DC2626] font-body font-medium text-left [white-space:nowrap]"
                         >
                           {isLoggingOut ? '退出中...' : '退出登录'}
                         </div>
@@ -586,36 +560,17 @@ export default function AccountSecurity() {
                           ></div>
                         </div>
                       </button>
-                      <div className="mx-[12px] h-px bg-[#FECACA]" />
-                      <button
-                        type="button"
-                        data-pencil-name="Row 注销账号"
-                        onClick={() => {
-                          setDeletePassword('');
-                          setShowDeleteConfirm(true);
-                        }}
-                        className="box-border w-full h-[56px] shrink-0 flex flex-row gap-[12px] p-[0px_12px] justify-start items-center bg-transparent text-left"
-                      >
-                        <div className="box-border w-[36px] shrink-0 h-[36px] flex flex-row gap-0 justify-center items-center bg-[#FEE2E2] rounded-lg">
-                          <svg
-                            viewBox="0 0 24 24"
-                            className="box-border w-[24px] shrink-0 h-[24px]"
-                            fill="none"
-                            stroke="#DC2626"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          >
-                            <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                            <path d="M10 11v6M14 11v6" />
-                          </svg>
-                        </div>
-                        <div className="text-[14px]/[normal] box-border text-[#991B1B] font-body font-medium text-left [white-space:nowrap]">
-                          注销账号
-                        </div>
-                        <div className="box-border [flex:1_1_0] h-0 flex flex-row gap-0 justify-start items-start"></div>
-                      </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeletePassword('');
+                        setShowDeleteConfirm(true);
+                      }}
+                      className="w-full py-1 text-center text-[12px]/[normal] text-[#94A3B8] font-body active:opacity-60"
+                    >
+                      注销账号
+                    </button>
                   </div>
                 </div>
               </div>

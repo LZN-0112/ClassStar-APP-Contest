@@ -8,29 +8,18 @@ import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useUnreadCount } from '@/hooks/useUnreadCount';
 import OrgSwitcher from '@/components/org/OrgSwitcher';
 import PomodoroMiniCard from '@/components/pomodoro/PomodoroMiniCard';
-import { api, ApiResponse } from '@/lib/api';
+import { api, ApiResponse, resolveFileUrl } from '@/lib/api';
+import { getFeatureGroups } from '@/config/featureItems';
 import {
   Bell,
   CheckCircle,
   FileText,
   Flag,
-  Folder,
   User,
   ChevronRight,
   Clock,
   ScanLine,
   School,
-  LayoutGrid,
-  Vote,
-  Dices,
-  Timer,
-  BarChart3,
-  ListTodo,
-  CalendarCheck,
-  Trophy,
-  ClipboardCheck,
-  Users,
-  Archive,
 } from 'lucide-react';
 
 interface TaskStats {
@@ -95,6 +84,28 @@ const TYPE_META: Record<string, { icon: typeof Bell; color: string; label: strin
   activity_result: { icon: Flag, color: '#6366F1', label: '结果' },
   default: { icon: Bell, color: '#64748B', label: '动态' },
 };
+
+/** 首页数据请求超时：比全局 15 秒更短，避免 Wi-Fi 抖动时长时间停在“统计中” */
+const HOME_TIMEOUT_MS = 8000;
+const HOME_CACHE_PREFIX = 'bwx-home-cache:';
+
+/** 读取首页模块上次成功的数据，用于首屏先展示 */
+function readHomeCache<T>(key: string, classId: string): T | null {
+  try {
+    const raw = localStorage.getItem(`${HOME_CACHE_PREFIX}${key}:${classId}`);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeHomeCache(key: string, classId: string, value: unknown) {
+  try {
+    localStorage.setItem(`${HOME_CACHE_PREFIX}${key}:${classId}`, JSON.stringify(value));
+  } catch {
+    // 本地存储不可用时静默忽略，不影响页面
+  }
+}
 
 interface PendingTask {
   id: string;
@@ -254,7 +265,7 @@ export default function StudentHome() {
   const [completionRate, setCompletionRate] = useState(0);
   const [taskStatsState, setTaskStatsState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [feedItems, setFeedItems] = useState<MessageItem[]>([]);
-  const [loadingFeed, setLoadingFeed] = useState(true);
+  const [feedState, setFeedState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [greeting, setGreeting] = useState(getGreeting());
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [attendanceCard, setAttendanceCard] = useState<HomeAttendanceCard | null>(null);
@@ -275,13 +286,13 @@ export default function StudentHome() {
     try {
       const { data } = await api.get<ApiResponse<{ list: HomeAttendanceRaw[] }>>(
         `/classes/${user.classId}/attendances`,
-        { params: { page: 1, pageSize: 30 } },
+        { params: { page: 1, pageSize: 30 }, timeout: HOME_TIMEOUT_MS },
       );
       const body = (data?.data ?? data) as { list?: HomeAttendanceRaw[] };
       const list = body?.list ?? [];
       setAttendanceCard(pickHomeAttendance(list));
     } catch {
-      setAttendanceCard(null);
+      // 网络抖动时保留已有卡片，避免“今日签到”被清空成 --
     }
   }, [user?.classId]);
 
@@ -297,7 +308,10 @@ export default function StudentHome() {
     }
     let cancelled = false;
     api
-      .get(`/classes/${user.classId}/homeworks`, { params: { pageSize: 100 } })
+      .get(`/classes/${user.classId}/homeworks`, {
+        params: { pageSize: 100 },
+        timeout: HOME_TIMEOUT_MS,
+      })
       .then((res) => {
         if (cancelled) return;
         const body = res.data?.data || res.data;
@@ -330,7 +344,7 @@ export default function StudentHome() {
     }
     let cancelled = false;
     api
-      .get(`/classes/${user.classId}/activities/summary`)
+      .get(`/classes/${user.classId}/activities/summary`, { timeout: HOME_TIMEOUT_MS })
       .then((res) => {
         if (cancelled) return;
         const body = res.data?.data || res.data;
@@ -372,39 +386,71 @@ export default function StudentHome() {
     };
   }, [updateGreeting]);
 
-  // 获取任务统计
+  // 今日待办 + 完成度：一次请求同时取列表与统计，避免重复请求同一个接口
   useEffect(() => {
     if (!user?.classId) {
       setPendingCount(0);
       setCompletionRate(0);
+      setPendingTasks([]);
       setTaskStatsState('loading');
       return;
     }
 
-    let cancelled = false;
-    setTaskStatsState('loading');
+    const classId = user.classId;
+    interface TaskCache {
+      pendingCount: number;
+      completionRate: number;
+      tasks: PendingTask[];
+    }
 
+    // 先用上次缓存兜底，网络慢时首屏不空等
+    const cached = readHomeCache<TaskCache>('tasks', classId);
+    if (cached) {
+      setPendingCount(cached.pendingCount);
+      setCompletionRate(cached.completionRate);
+      setPendingTasks(cached.tasks.slice(0, 3));
+      setTaskStatsState('ready');
+    } else {
+      setTaskStatsState('loading');
+    }
+
+    let cancelled = false;
     api
-      .get(`/classes/${user.classId}/tasks`)
+      .get(`/classes/${classId}/tasks`, {
+        params: { status: 'todo,in_progress', page: 1, pageSize: 3 },
+        timeout: HOME_TIMEOUT_MS,
+      })
       .then((res) => {
         if (cancelled) return;
-        const body = res.data.data || res.data;
-        const { stats } = body as { stats: TaskStats };
+        const body = (res.data?.data || res.data) as {
+          stats?: TaskStats;
+          list?: PendingTask[];
+        };
+        const stats = body?.stats;
+        if (!stats) throw new Error('任务统计缺失');
+
         const pending = (stats.todo || 0) + (stats.inProgress || 0);
         setPendingCount(pending);
 
-        // 完成进度 = 已完成任务数 / 任务总数，优先使用后端全量统计值
+        // 完成进度优先使用后端全量统计值，缺失时退回「已完成 / 总数」
         const totalCount = (stats.todo || 0) + (stats.inProgress || 0) + (stats.done || 0);
         const fallbackRate = totalCount > 0 ? Math.round(((stats.done || 0) / totalCount) * 100) : 0;
         const rawRate =
           typeof stats.completionRate === 'number' && Number.isFinite(stats.completionRate)
             ? stats.completionRate
             : fallbackRate;
-        setCompletionRate(Math.min(Math.max(Math.round(rawRate), 0), 100));
+        const rate = Math.min(Math.max(Math.round(rawRate), 0), 100);
+        setCompletionRate(rate);
+
+        const tasks = (body.list || []).slice(0, 3);
+        setPendingTasks(tasks);
         setTaskStatsState('ready');
+        writeHomeCache('tasks', classId, { pendingCount: pending, completionRate: rate, tasks });
       })
       .catch(() => {
-        if (!cancelled) setTaskStatsState('error');
+        if (cancelled) return;
+        // 有缓存时保留旧数据继续展示；无缓存才显示失败态并提供重试
+        setTaskStatsState((prev) => (prev === 'ready' ? prev : 'error'));
       });
 
     return () => {
@@ -412,50 +458,45 @@ export default function StudentHome() {
     };
   }, [user?.classId, refreshToken]);
 
-  // 今日待办：取最近 3 条未完成任务补齐时间线
+  // 获取班级动态（最新通知）：缓存先展示，失败时可重试
   useEffect(() => {
     if (!user?.classId) {
-      setPendingTasks([]);
+      setFeedItems([]);
+      setFeedState('loading');
       return;
     }
+
+    const classId = user.classId;
+    const cached = readHomeCache<MessageItem[]>('feed', classId);
+    if (cached) {
+      setFeedItems(cached);
+      setFeedState('ready');
+    } else {
+      setFeedState('loading');
+    }
+
     let cancelled = false;
     api
-      .get(`/classes/${user.classId}/tasks`, {
-        params: { status: 'todo,in_progress', page: 1, pageSize: 3 },
+      .get<ApiResponse<{ list: MessageItem[] }>>(`/classes/${classId}/messages`, {
+        params: { pageSize: 3 },
+        timeout: HOME_TIMEOUT_MS,
       })
       .then((res) => {
         if (cancelled) return;
-        const body = res.data?.data || res.data;
-        const list = (body?.list || []) as PendingTask[];
-        setPendingTasks(list.slice(0, 3));
+        const feed = (res.data?.data ?? res.data) as { list?: MessageItem[] };
+        const list = feed?.list ?? [];
+        setFeedItems(list);
+        setFeedState('ready');
+        writeHomeCache('feed', classId, list);
       })
       .catch(() => {
-        if (!cancelled) setPendingTasks([]);
+        if (cancelled) return;
+        setFeedState((prev) => (prev === 'ready' ? prev : 'error'));
       });
+
     return () => {
       cancelled = true;
     };
-  }, [user?.classId, refreshToken]);
-
-  // 获取班级动态（最新通知）
-  useEffect(() => {
-    if (!user?.classId) return;
-
-    setLoadingFeed(true);
-    api
-      .get<ApiResponse<{ list: MessageItem[] }>>(`/classes/${user.classId}/messages`, {
-        params: { pageSize: 3 },
-      })
-      .then((res) => {
-        const feed = (res.data?.data ?? res.data) as { list?: MessageItem[] };
-        setFeedItems(feed?.list ?? []);
-      })
-      .catch(() => {
-        setFeedItems([]);
-      })
-      .finally(() => {
-        setLoadingFeed(false);
-      });
   }, [user?.classId, refreshToken]);
 
   // 回到前台时刷新首页数据（避免返回首页后仍是旧数字）
@@ -494,134 +535,26 @@ export default function StudentHome() {
             ? '已请假'
             : '已结束';
 
-  const quickItems: {
-    key: string;
-    label: string;
-    icon: typeof CheckCircle;
-    gradient: string;
-    path?: string;
-    onClick?: () => void;
-    badge?: number;
+  // 常用功能与「全部功能」抽屉共用同一份配置：首页只展示「班级事务」分组，
+  // 不再出现抽屉里没有的模块，也不会比「全部功能」多
+  const quickItems = getFeatureGroups({ canManageFee, isManager })[0].items.map((item) => ({
+    key: item.id,
+    label: item.label,
+    icon: item.icon,
+    gradient: item.gradient,
+    path: item.path,
+    onClick: item.action === 'attendance' ? handleAttendanceEntry : undefined,
+    badge:
+      item.badge === 'unread'
+        ? unread.total
+        : item.badge === 'homework'
+          ? pendingHomeworkCount
+          : item.badge === 'activity'
+            ? pendingActivityCount
+            : undefined,
     /** 红点数据拉取失败、数字可能过期时置灰提示 */
-    badgeStale?: boolean;
-  }[] = [
-    {
-      key: 'attendance',
-      label: '签到',
-      icon: CheckCircle,
-      gradient: 'linear-gradient(145deg, #4ADE80, #16A34A)',
-      onClick: handleAttendanceEntry,
-    },
-    {
-      key: 'homework',
-      label: '作业',
-      icon: FileText,
-      gradient: 'linear-gradient(145deg, #FDBA74, #F97316)',
-      path: '/homework-list',
-      badge: pendingHomeworkCount,
-    },
-    {
-      key: 'activity',
-      label: '活动',
-      icon: Flag,
-      gradient: 'linear-gradient(145deg, #FB7185, #E11D48)',
-      path: '/activity-list',
-      badge: pendingActivityCount,
-    },
-    {
-      key: 'material',
-      label: '资料',
-      icon: Folder,
-      gradient: 'linear-gradient(145deg, #5EEAD4, #0D9488)',
-      path: '/material-library',
-    },
-    {
-      key: 'notice',
-      label: '通知',
-      icon: Bell,
-      gradient: 'linear-gradient(145deg, #60A5FA, #2563EB)',
-      path: '/messages',
-      badge: unread.total,
-      badgeStale: unread.stale,
-    },
-    {
-      key: 'vote',
-      label: '投票',
-      icon: Vote,
-      gradient: 'linear-gradient(145deg, #A5B4FC, #6366F1)',
-      path: '/vote-list',
-    },
-    {
-      key: 'draw',
-      label: '抽签',
-      icon: Dices,
-      gradient: 'linear-gradient(145deg, #FCD34D, #F59E0B)',
-      path: '/random-draw',
-    },
-    {
-      key: 'pomodoro',
-      label: '番茄钟',
-      icon: Timer,
-      gradient: 'linear-gradient(145deg, #FDA4AF, #E11D48)',
-      path: '/pomodoro',
-    },
-    {
-      key: 'dashboard',
-      label: '数据',
-      icon: BarChart3,
-      gradient: 'linear-gradient(145deg, #C4B5FD, #7C3AED)',
-      path: '/data-dashboard',
-    },
-    {
-      key: 'task-board',
-      label: '任务看板',
-      icon: ListTodo,
-      gradient: 'linear-gradient(145deg, #818CF8, #4F46E5)',
-      path: '/task-board',
-    },
-    {
-      key: 'my-attendance',
-      label: '我的考勤',
-      icon: CalendarCheck,
-      gradient: 'linear-gradient(145deg, #6EE7B7, #059669)',
-      path: '/my-attendance',
-    },
-    {
-      key: 'my-activities',
-      label: '我的活动',
-      icon: Trophy,
-      gradient: 'linear-gradient(145deg, #FDE68A, #D97706)',
-      path: '/my-activities',
-    },
-    {
-      key: 'my-registration',
-      label: '我的报名',
-      icon: ClipboardCheck,
-      gradient: 'linear-gradient(145deg, #67E8F9, #0891B2)',
-      path: '/my-registration',
-    },
-    {
-      key: 'member-list',
-      label: '班级成员',
-      icon: Users,
-      gradient: 'linear-gradient(145deg, #7DD3FC, #0284C7)',
-      path: '/member-list',
-    },
-    {
-      key: 'class-archive',
-      label: '班级档案',
-      icon: Archive,
-      gradient: 'linear-gradient(145deg, #CBD5E1, #64748B)',
-      path: '/class-archive',
-    },
-    {
-      key: 'all',
-      label: '全部',
-      icon: LayoutGrid,
-      gradient: 'linear-gradient(145deg, #94A3B8, #475569)',
-      onClick: () => setDrawerOpen(true),
-    },
-  ];
+    badgeStale: item.badge === 'unread' ? unread.stale : undefined,
+  }));
 
   // 已签到 / 已请假的签到不再列入今日待办，只保留待签到（进行中 / 即将开始）
   const todoAttendance =
@@ -740,7 +673,7 @@ export default function StudentHome() {
                 className="flex h-[42px] w-[42px] items-center justify-center overflow-hidden rounded-full bg-white/20 ring-2 ring-white/40 transition-transform active:scale-95"
               >
                 {user?.avatar ? (
-                  <img src={user.avatar} alt="头像" className="h-full w-full object-cover" />
+                  <img src={resolveFileUrl(user.avatar)} alt="头像" className="h-full w-full object-cover" />
                 ) : (
                   <User className="h-5 w-5 text-white" strokeWidth={2} />
                 )}
@@ -807,7 +740,19 @@ export default function StudentHome() {
                 </div>
                 <div className="mt-1 text-[11px]/[normal] font-caption text-[#94A3B8]">
                   {getTodayDateStr()} ·{' '}
-                  {taskStatsState === 'ready' ? `${pendingCount} 项待完成` : '统计中'}
+                  {taskStatsState === 'ready' ? (
+                    `${pendingCount} 项待完成`
+                  ) : taskStatsState === 'error' ? (
+                    <button
+                      type="button"
+                      onClick={() => setRefreshToken((token) => token + 1)}
+                      className="font-body text-[#0B66FF] active:opacity-70"
+                    >
+                      统计失败，点此重试
+                    </button>
+                  ) : (
+                    '统计中'
+                  )}
                 </div>
               </div>
               <div className="relative flex h-[58px] w-[58px] shrink-0 items-center justify-center">
@@ -1069,7 +1014,7 @@ export default function StudentHome() {
               </button>
             </div>
             <div className="mt-2 flex w-full flex-col">
-              {loadingFeed ? (
+              {feedState === 'loading' ? (
                 <div className="flex flex-col gap-3 py-2">
                   {[0, 1, 2].map((index) => (
                     <div key={index} className="flex animate-pulse items-center gap-3">
@@ -1080,6 +1025,22 @@ export default function StudentHome() {
                       </div>
                     </div>
                   ))}
+                </div>
+              ) : feedState === 'error' ? (
+                <div className="flex flex-col items-center gap-2 py-8">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#FEF2F2]">
+                    <Bell className="h-6 w-6 text-[#F87171]" strokeWidth={1.5} />
+                  </div>
+                  <div className="text-[12px]/[normal] font-body text-[#9CA3AF]">
+                    动态加载失败
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRefreshToken((token) => token + 1)}
+                    className="rounded-full bg-[#F5F8FF] px-4 py-1.5 text-[12px]/[normal] font-body font-semibold text-[#0B66FF] active:opacity-70"
+                  >
+                    点击重试
+                  </button>
                 </div>
               ) : feedItems.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 py-8">

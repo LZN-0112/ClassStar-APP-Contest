@@ -4,10 +4,10 @@ import StatusBar from '@/components/layout/StatusBar';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { api } from '@/lib/api';
+import { api, resolveFileUrl } from '@/lib/api';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { isOwner, ROLE_LABEL } from '@/utils/role';
-import { ChevronRight, Search, UserPlus, Users } from 'lucide-react';
+import { ChevronRight, Search, ShieldAlert, UserPlus, Users } from 'lucide-react';
 
 interface Member {
   id: string;
@@ -20,6 +20,8 @@ interface Member {
   roleLevel: 'owner' | 'admin' | 'member';
   isCommittee: boolean;
   verifyStatus?: 'CONFIRMED' | 'PENDING' | 'UNVERIFIED';
+  /** 已激活（账号可登录）；名单占位账号未激活 */
+  isActivated?: boolean;
   joinedAt: string;
 }
 
@@ -36,6 +38,20 @@ const VERIFY_BADGE: Record<NonNullable<Member['verifyStatus']>, { label: string;
   PENDING: { label: '待确认', className: 'bg-[#FFF7ED] text-[#C2410C]' },
   UNVERIFIED: { label: '未核实', className: 'bg-[#F3F4F6] text-[#6B7280]' },
 };
+
+/**
+ * 成员状态：未激活＝名单占位账号（从未登录），已激活＝登录过；
+ * 已激活但姓名与名单不符的标「待确认」。
+ */
+function getMemberStatus(member: Member): { label: string; className: string } {
+  if (!member.isActivated) {
+    return { label: '未激活', className: 'bg-[#F3F4F6] text-[#6B7280]' };
+  }
+  if (member.verifyStatus === 'PENDING') {
+    return VERIFY_BADGE.PENDING;
+  }
+  return { label: '已激活', className: 'bg-[#ECFDF5] text-[#047857]' };
+}
 
 const AVATAR_COLORS = ['#0062FF', '#10B981', '#F97316', '#8B5CF6', '#EF4444', '#0EA5E9'];
 
@@ -55,6 +71,8 @@ export default function MemberList() {
   const classId = user?.classId;
   const isOwnerRole = isOwner(user?.roleLevel);
   const canManage = isOwnerRole || user?.roleLevel === 'admin';
+  // 身份待班委核对时，不向本人展示其他成员的名单信息
+  const pendingLocked = user?.verifyStatus === 'PENDING' && !canManage;
 
   const [members, setMembers] = useState<Member[]>([]);
   const [loading, setLoading] = useState(false);
@@ -81,6 +99,11 @@ export default function MemberList() {
   };
 
   const fetchMembers = async () => {
+    if (pendingLocked) {
+      setMembers([]);
+      setLoading(false);
+      return;
+    }
     if (!classId) return;
     setLoading(true);
     try {
@@ -98,7 +121,7 @@ export default function MemberList() {
   useEffect(() => {
     fetchMembers();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [classId, refreshKey]);
+  }, [classId, refreshKey, pendingLocked]);
 
   const counts = useMemo(() => {
     const manager = members.filter((m) => m.roleLevel === 'owner' || m.roleLevel === 'admin').length;
@@ -163,23 +186,8 @@ export default function MemberList() {
           )}
         </div>
 
-        {/* 统计 */}
-        <div className="grid grid-cols-3 gap-2.5">
-          {[
-            { label: '总人数', value: counts.all, color: '#0062FF' },
-            { label: '班委', value: counts.admin, color: '#10B981' },
-            { label: '普通成员', value: counts.member, color: '#6B7280' },
-          ].map((item) => (
-            <div key={item.label} className="flex flex-col items-center gap-1 rounded-xl bg-white py-3 shadow-soft">
-              <div className="text-[18px] font-heading font-bold leading-none" style={{ color: item.color }}>
-                {item.value}
-              </div>
-              <div className="text-[10px] font-body text-[#6B7280]">{item.label}</div>
-            </div>
-          ))}
-        </div>
-
         {/* 搜索 */}
+        {!pendingLocked && (
         <div className="flex h-[44px] w-full flex-row items-center gap-2 rounded-xl bg-white px-3.5 shadow-soft">
           <Search className="h-[17px] w-[17px] shrink-0 text-[#9CA3AF]" strokeWidth={2} />
           <input
@@ -199,7 +207,10 @@ export default function MemberList() {
           )}
         </div>
 
+        )}
+
         {/* 筛选 */}
+        {!pendingLocked && (
         <div className="flex w-full flex-row gap-2">
           {tabs.map((tab) => {
             const active = filter === tab.key;
@@ -218,6 +229,7 @@ export default function MemberList() {
             );
           })}
         </div>
+        )}
 
         {!classId && !loading && (
           <div className="flex flex-col items-center gap-3 py-16">
@@ -236,7 +248,17 @@ export default function MemberList() {
         )}
 
         {/* 成员列表 */}
-        {loading ? (
+        {pendingLocked ? (
+          <div className="flex flex-col items-center gap-3 py-16">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#FFF7ED]">
+              <ShieldAlert className="h-8 w-8 text-[#C2410C]" strokeWidth={1.5} />
+            </div>
+            <div className="text-[14px] font-body font-semibold text-[#1A1A1A]">身份待班委确认</div>
+            <div className="px-6 text-center text-[12px] font-body leading-[1.6] text-[#9CA3AF]">
+              班委核对名单后即可查看班级成员信息，如有疑问请联系班委
+            </div>
+          </div>
+        ) : loading ? (
           <div className="flex flex-col gap-2">
             {[0, 1, 2, 3].map((i) => (
               <div key={i} className="h-[62px] w-full animate-pulse rounded-xl bg-white shadow-soft" />
@@ -251,7 +273,9 @@ export default function MemberList() {
           </div>
         ) : (
           <div className="flex flex-col gap-2">
-            {filtered.map((member) => (
+            {filtered.map((member) => {
+              const status = getMemberStatus(member);
+              return (
               <button
                 key={member.id}
                 type="button"
@@ -263,7 +287,7 @@ export default function MemberList() {
                   style={{ backgroundColor: member.avatar ? '#F3F4F6' : avatarColor(member.name) }}
                 >
                   {member.avatar ? (
-                    <img src={member.avatar} alt={member.name} className="h-full w-full object-cover" />
+                    <img src={resolveFileUrl(member.avatar)} alt={member.name} className="h-full w-full object-cover" />
                   ) : (
                     <span className="text-[16px] font-heading font-semibold text-white">{member.name.charAt(0)}</span>
                   )}
@@ -279,11 +303,11 @@ export default function MemberList() {
                         班委
                       </span>
                     )}
-                    {member.verifyStatus && member.roleLevel !== 'owner' && (
+                    {member.roleLevel !== 'owner' && (
                       <span
-                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-body font-medium ${VERIFY_BADGE[member.verifyStatus].className}`}
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-body font-medium ${status.className}`}
                       >
-                        {VERIFY_BADGE[member.verifyStatus].label}
+                        {status.label}
                       </span>
                     )}
                   </div>
@@ -308,7 +332,8 @@ export default function MemberList() {
                 )}
                 <ChevronRight className="h-4 w-4 shrink-0 text-[#C0C4CC]" strokeWidth={2} />
               </button>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

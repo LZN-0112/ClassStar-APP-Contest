@@ -7,12 +7,14 @@ import { api } from '@/lib/api';
 import { syncPushRegistration } from '@/lib/push';
 
 const PHONE_REGEX = /^1[3-9]\d{9}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PASSWORD_REGEX = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d@$!%*#?&]{8,20}$/;
 
 export default function WechatBind() {
   const navigate = useNavigate();
   const [bindTicket] = useState(() => sessionStorage.getItem('wechatBindTicket') || '');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [smsCode, setSmsCode] = useState('');
   const [sendingCode, setSendingCode] = useState(false);
   const [countdown, setCountdown] = useState(0);
@@ -38,23 +40,23 @@ export default function WechatBind() {
 
   const handleSendCode = async () => {
     if (sendingCode || countdown > 0) return;
-    const trimmedPhone = phone.trim();
-    if (!PHONE_REGEX.test(trimmedPhone)) {
-      toast.error('请输入正确的 11 位手机号');
+    const trimmedEmail = email.trim();
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      toast.error('请输入正确的邮箱地址');
       return;
     }
     setSendingCode(true);
     try {
-      const res = await api.post('/auth/sms/send-code', {
-        phone: trimmedPhone,
-        scene: 'wechat_bind',
+      const res = await api.post('/auth/email/send-code', {
+        email: trimmedEmail,
+        scene: 'bind_email',
       });
       const data = res.data?.data || res.data;
       if (data?.devCode) {
         setSmsCode(String(data.devCode));
         toast.success('测试环境验证码已自动填入');
       } else {
-        toast.success('验证码已发送，请留意短信');
+        toast.success('验证码已发送，请查收邮箱（含垃圾邮件箱）');
       }
       setCountdown(60);
     } catch (err) {
@@ -68,6 +70,7 @@ export default function WechatBind() {
     if (loading || !bindTicket) return;
 
     const trimmedPhone = phone.trim();
+    const trimmedEmail = email.trim();
     const trimmedName = name.trim();
     const trimmedNickname = nickname.trim();
 
@@ -75,8 +78,12 @@ export default function WechatBind() {
       toast.error('请输入正确的 11 位手机号');
       return;
     }
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      toast.error('请输入正确的邮箱地址');
+      return;
+    }
     if (!/^\d{6}$/.test(smsCode)) {
-      toast.error('请输入 6 位短信验证码');
+      toast.error('请输入 6 位邮箱验证码');
       return;
     }
     if (!password) {
@@ -103,6 +110,7 @@ export default function WechatBind() {
       const res = await api.post('/auth/wechat/bind-phone', {
         bindTicket,
         phone: trimmedPhone,
+        email: trimmedEmail,
         code: smsCode,
         password,
         confirmPassword: confirmPassword || undefined,
@@ -163,6 +171,7 @@ export default function WechatBind() {
             <p className="text-[14px] font-medium text-[#1A1A1A]">微信账号尚未绑定班务星账号</p>
             <p className="mt-2 text-[12px] leading-5 text-[#4B5563]">
               已注册用户请填写手机号和原登录密码完成绑定；首次使用请补充真实姓名并设置登录密码。
+              验证码将发送至下方填写的邮箱。
             </p>
           </div>
 
@@ -181,7 +190,20 @@ export default function WechatBind() {
             </div>
 
             <div>
-              <label className="mb-2 block text-[13px] text-[#4B5563]">短信验证码</label>
+              <label className="mb-2 block text-[13px] text-[#4B5563]">邮箱</label>
+              <input
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="用于接收验证码"
+                className="h-14 w-full rounded-lg border border-[#E5E7EB] px-4 text-[14px] text-[#1A1A1A] outline-none placeholder:text-[#9CA3AF] focus:border-[#0062FF]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-2 block text-[13px] text-[#4B5563]">邮箱验证码</label>
               <div className="flex h-14 w-full items-center rounded-lg border border-[#E5E7EB] px-4 focus-within:border-[#0062FF]">
                 <input
                   type="tel"

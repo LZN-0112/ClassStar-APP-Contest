@@ -32,4 +32,9 @@ export class UpdateProfileDto {
   @IsString({ message: '个人简介必须是字符串' })
   @Length(0, 200, { message: '个人简介长度不能超过 200 位' })
   bio?: string;
+
+  @IsOptional()
+  @IsString({ message: '学号必须是字符串' })
+  @Length(1, 30, { message: '学号长度需在 1-30 位之间' })
+  studentId?: string;
 }
