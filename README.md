@@ -28,7 +28,7 @@
 
 1. **看视频**：[B 站 5–8 分钟全流程演示](https://www.bilibili.com/video/BV1kKsC6sERM)，从登录、发通知、签到到 AI 一句话发布作业。
 2. **看功能**：上方为 Android 端实机截图（学生首页 / 发起签到），更多界面见 `docs/design/references/screenshots/`。
-3. **看文档**：[技术文档 PDF](docs/技术文档-班务星app.pdf)（V1.3，22 页）；AI 过程证据见 `docs/Prompt链证据集.md` 第五章，4 条完整 Prompt 链按「需求 → Prompt → AI 产出 → 人工纠偏 → 验收」排列。
+3. **看文档**：[技术文档 PDF](docs/技术文档-班务星app.pdf)（V1.3，20 页）；AI 过程证据见 `docs/Prompt链证据集.md` 第五章，4 条完整 Prompt 链按「需求 → Prompt → AI 产出 → 人工纠偏 → 验收」排列。
 4. **跑起来**：按第四节执行；只想验收后端可用第五节 Docker 方式（`back/docker/compose.yaml`）。启动后用 `13800138003 / test1234`（班委）或 `13800138001 / test1234`（学生）登录。
 
 ---
@@ -57,7 +57,7 @@ front/     前端 SPA（Capacitor 打包 Android）
 mobile/     Taro 微信小程序（87 个页面）
 sql/        补充 SQL 脚本（班级档案初始数据等）
 tools/      图标与设计资源脚本
-docs/       架构、Prompt 链证据集、22 页技术文档、测试与自检报告
+docs/       架构、Prompt 链证据集、20 页技术文档、测试与自检报告
 .github/    CI 工作流（ci.yml：后端构建 + Prisma Client 生成 + Web 构建）
 LICENSE     AGPL-3.0
 ```
