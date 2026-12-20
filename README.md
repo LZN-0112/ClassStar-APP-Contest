@@ -21,6 +21,10 @@
 ## 评委 3 分钟快速验收（不想跑环境也能看效果）
 
 > **在线作品介绍（评委版，按提交页 7 项组织）**：<https://lzn-0112.github.io/ClassStar-APP-Contest/> —— 含 60 秒速览、AI 能力证据表、37 条评测口径与 3 分钟验收路径。
+>
+> **离线 PDF**：[09 评委版](https://lzn-0112.github.io/ClassStar-APP-Contest/09_作品介绍文档-评委版.pdf) · [10 AI 能力证据表](https://lzn-0112.github.io/ClassStar-APP-Contest/10_AI能力证据表.pdf)
+>
+> **只看 30 秒**：视频从 **06:18** 开始，看 AI 生成作业草稿、查未交名单。
 
 <img src="docs/design/references/screenshots/page_1_学生首页.png" width="300" alt="学生首页：今日待办聚合">
 
@@ -28,7 +32,7 @@
 
 > **在线体验（免安装、免配环境）**：<http://1.12.62.184> ，用 `13800138003 / test1234`（班委）或 `13800138001 / test1234`（学生）登录，看到的即当前交付版本（1.1.4）。手机安装 `07_附件` 中的 APK 效果一致。
 
-1. **看视频**：[B 站 5–8 分钟全流程演示](https://www.bilibili.com/video/BV1kKsC6sERM)，从登录、发通知、签到到 AI 一句话发布作业。
+1. **看视频**：[B 站 5–8 分钟全流程演示](https://www.bilibili.com/video/BV1kKsC6sERM)，从登录、发通知、签到到 AI 一句话发布作业；只看 AI 可直接从 **06:18** 开始。
 2. **看功能**：上方为 Android 端实机截图（学生首页 / 发起签到），更多界面见 `docs/design/references/screenshots/`。
 3. **看文档**：[技术文档 PDF](docs/技术文档-班务星app.pdf)（V1.3，20 页）；AI 过程证据见 `docs/Prompt链证据集.md` 第五章，4 条完整 Prompt 链按「需求 → Prompt → AI 产出 → 人工纠偏 → 验收」排列。
 4. **看过程**：[过程与提交映射](docs/过程与提交映射.md)把 4 条 Prompt 链、AI 能力与 26 条内测反馈逐条映射到公开仓提交；[试点验证一页纸](docs/试点验证一页纸.md)只列可核实事实与计数，不写未汇总比率。
