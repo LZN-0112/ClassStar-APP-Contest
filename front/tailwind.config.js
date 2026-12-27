@@ -62,6 +62,11 @@ export default {
       maxWidth: {
         'phone': '430px',
       },
+      screens: {
+        // 手机壳展示策略：仅当视口宽度 ≥640px 且高度 ≥700px 时启用 393×844 手机外框；
+        // 矮横屏（如 844×390）回退铺满视口，避免上下裁切导致标题/底部导航不可用（BUG-005）
+        device: { raw: '(min-width: 640px) and (min-height: 700px)' },
+      },
     },
   },
   plugins: [],

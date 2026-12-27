@@ -4,6 +4,7 @@ import { Check, Plus, UploadCloud, X } from 'lucide-react';
 import { toast } from 'sonner';
 import BackButton from '@/components/navigation/BackButton';
 import PhoneFrame from '@/components/layout/PhoneFrame';
+import StatusBar from '@/components/layout/StatusBar';
 import { api } from '@/lib/api';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
@@ -118,23 +119,8 @@ export default function UploadMaterial() {
   const totalSize = selectedFiles.reduce((sum, file) => sum + file.size, 0);
 
   return (
-    <PhoneFrame className="bg-[#F5F5F5]">
-      <div
-        data-pencil-name="Status Bar"
-        className="box-border flex h-[62px] w-full shrink-0 flex-row items-center justify-between gap-0 bg-[#F5F5F5] p-[12px_24px_0px_24px]"
-      >
-        <div className="text-[14px]/[normal] box-border text-left font-data font-semibold text-[#1A1A1A] [white-space:nowrap]">
-          9:41
-        </div>
-        <div className="box-border flex h-fit w-fit shrink-0 flex-row items-center justify-start gap-[6px]">
-          <div className="text-[14px]/[normal] box-border text-left font-caption font-normal text-[#1A1A1A] [white-space:nowrap]">
-            ◉◉◉◉
-          </div>
-          <div className="text-[14px]/[normal] box-border text-left font-data font-normal text-[#1A1A1A] [white-space:nowrap]">
-            100%
-          </div>
-        </div>
-      </div>
+    <PhoneFrame className="bg-[#F5F5F5]" reserveSafeAreaTop safeAreaTopClassName="bg-[#F5F5F5]">
+      <StatusBar />
 
       <div className="box-border flex w-full shrink-0 flex-row items-center justify-between px-5 py-3">
         <div className="flex flex-row items-center gap-0">

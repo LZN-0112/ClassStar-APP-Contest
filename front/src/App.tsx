@@ -286,8 +286,8 @@ function NavOverlay() {
   }
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center sm:inset-y-0 sm:items-center sm:p-6">
-      <div className="pointer-events-none flex w-full flex-col justify-end sm:h-phone sm:w-phone">
+    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center device:inset-y-0 device:items-center device:p-6">
+      <div className="pointer-events-none flex w-full flex-col justify-end device:h-phone device:w-phone">
         <BottomNav />
       </div>
     </div>

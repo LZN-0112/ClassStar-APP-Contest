@@ -101,7 +101,7 @@ export default function RepostMessage() {
   };
 
   return (
-    <PhoneFrame>
+    <PhoneFrame className="bg-white">
       <div className="box-border w-full h-[62px] shrink-0 flex flex-row gap-0 p-[12px_24px_0px_24px] justify-between items-center bg-[#FFFFFF]">
         <div className="text-[14px] box-border text-[#1A1A1A] font-semibold text-left [white-space:nowrap]">9:41</div>
         <div className="box-border w-fit shrink-0 h-fit flex flex-row gap-[6px] justify-start items-center">

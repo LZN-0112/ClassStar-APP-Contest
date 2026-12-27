@@ -35,6 +35,67 @@ public class MainActivity extends BridgeActivity {
         if (pushReady) {
             dispatchPendingPushOpen();
         }
+        pushSafeAreaToWeb();
+        requestParentApplyInsets();
+    }
+
+    /** 重新分发系统栏 insets，确保回到前台后键盘/导航栏状态与父容器内边距一致 */
+    private void requestParentApplyInsets() {
+        if (bridge == null || bridge.getWebView() == null) return;
+        android.view.View parent = (android.view.View) bridge.getWebView().getParent();
+        if (parent != null) {
+            parent.requestApplyInsets();
+        }
+    }
+
+    /**
+     * 接管 WebView 父容器的 insets（配合 capacitor.config.json 中 SystemBars.insetsHandling=disable）：
+     * - 顶部/左右内边距固定为 0，让 WebView 从屏幕 y=0 开始绘制，页面背景能延伸到状态栏/挖孔后面，
+     *   由 Web 层用 --safe-top 自行留白；避免 Capacitor 默认按状态栏高度给容器加 padding 造成部分机型顶部色带
+     * - 底部仅在键盘弹出时让出 IME 高度，避免输入框被键盘遮挡
+     */
+    private void setupParentInsetsHandling() {
+        if (bridge == null || bridge.getWebView() == null) return;
+        android.view.View webView = bridge.getWebView();
+        if (!(webView.getParent() instanceof android.view.View)) return;
+        final android.view.View parent = (android.view.View) webView.getParent();
+        parent.setPadding(0, 0, 0, 0);
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(parent, (v, insets) -> {
+            boolean keyboardVisible = insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime());
+            int bottom = keyboardVisible
+                    ? insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
+                    : 0;
+            if (v.getPaddingBottom() != bottom) {
+                v.setPadding(0, 0, 0, bottom);
+            }
+            v.post(this::pushSafeAreaToWeb);
+            return insets;
+        });
+        parent.requestApplyInsets();
+    }
+
+    /** 统一设置边缘到边缘窗口：透明系统栏 + 内容可延伸到挖孔区域 */
+    private void applyEdgeToEdge() {
+        EdgeToEdge.enable(this);
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            android.view.WindowManager.LayoutParams attrs = getWindow().getAttributes();
+            attrs.layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(attrs);
+        }
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(0x00000000);
+            getWindow().setNavigationBarColor(0x00000000);
+        }
+    }
+
+    /** 把最新安全区通知给 Web 层刷新 CSS 变量（Web 侧在 capacitor.ts 注册 __bwxRefreshSafeArea） */
+    private void pushSafeAreaToWeb() {
+        if (bridge == null) return;
+        WebView webView = bridge.getWebView();
+        if (webView == null) return;
+        webView.evaluateJavascript("window.__bwxRefreshSafeArea && window.__bwxRefreshSafeArea()", null);
     }
 
     @Override
@@ -45,7 +106,8 @@ public class MainActivity extends BridgeActivity {
 
         // 沉浸式边缘到边缘：内容延伸到系统状态栏/导航栏后面
         // 注意：必须在 super.onCreate 之后再设置，避免被 Capacitor(BridgeActivity) 覆盖回默认状态栏
-        EdgeToEdge.enable(this);
+        applyEdgeToEdge();
+        setupParentInsetsHandling();
 
         // 默认深色图标（App 多数页面为浅色背景），具体页面由 Web 层 useStatusBarStyle 切换
         androidx.core.view.WindowInsetsControllerCompat insetsController =
@@ -71,6 +133,13 @@ public class MainActivity extends BridgeActivity {
 
         // 向 Web 层暴露状态栏高度，用于 CSS 安全区变量兜底
         this.bridge.getWebView().addJavascriptInterface(new AndroidBridge(this, this.bridge.getWebView()), "AndroidBridge");
+
+        // 系统栏 insets 变化（首次布局/旋转/折叠屏/切换导航方式）时，主动通知 Web 刷新安全区
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this.bridge.getWebView(), (v, insets) -> {
+            v.post(this::pushSafeAreaToWeb);
+            return insets;
+        });
+        this.bridge.getWebView().post(this::pushSafeAreaToWeb);
 
         // 桥接 WebView 下载：拦截 a[download] 并交给系统下载管理器
         this.bridge.getWebView().setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
@@ -248,6 +317,56 @@ public class MainActivity extends BridgeActivity {
                 return ((MainActivity) context).consumePendingPushOpen();
             }
             return "";
+        }
+
+        /**
+         * JS 桥：返回 WebView 顶部被系统状态栏实际占用的高度（物理像素）。
+         * 如果某些机型/ROM 没能让 WebView 铺到状态栏后面（WebView 自身已经下移了同样距离），
+         * 这里会扣除该偏移返回 0，Web 层就不会再叠一次安全区间距。
+         */
+        @JavascriptInterface
+        public int getSafeAreaTop() {
+            try {
+                android.view.Window window = ((android.app.Activity) context).getWindow();
+                android.view.WindowInsets rootInsets = window.getDecorView().getRootWindowInsets();
+                if (rootInsets != null) {
+                    int insetTop;
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        insetTop = rootInsets.getInsets(android.view.WindowInsets.Type.statusBars()).top;
+                    } else {
+                        insetTop = rootInsets.getSystemWindowInsetTop();
+                    }
+                    if (insetTop <= 0) return 0;
+                    int[] loc = new int[2];
+                    webView.getLocationInWindow(loc);
+                    return Math.max(0, insetTop - loc[1]);
+                }
+            } catch (Throwable ignored) { }
+            return getStatusBarHeight();
+        }
+
+        /** JS 桥：返回 WebView 底部被系统导航栏/手势条实际占用的高度（物理像素） */
+        @JavascriptInterface
+        public int getSafeAreaBottom() {
+            try {
+                android.view.Window window = ((android.app.Activity) context).getWindow();
+                android.view.WindowInsets rootInsets = window.getDecorView().getRootWindowInsets();
+                if (rootInsets != null) {
+                    int insetBottom;
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        insetBottom = rootInsets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
+                    } else {
+                        insetBottom = rootInsets.getSystemWindowInsetBottom();
+                    }
+                    if (insetBottom <= 0) return 0;
+                    int[] loc = new int[2];
+                    webView.getLocationInWindow(loc);
+                    int rootHeight = window.getDecorView().getHeight();
+                    int bottomOffset = Math.max(0, rootHeight - (loc[1] + webView.getHeight()));
+                    return Math.max(0, insetBottom - bottomOffset);
+                }
+            } catch (Throwable ignored) { }
+            return getNavigationBarHeight();
         }
 
         @JavascriptInterface

@@ -1,4 +1,5 @@
 import PhoneFrame from '@/components/layout/PhoneFrame';
+import StatusBar from '@/components/layout/StatusBar';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -231,27 +232,11 @@ export default function ClassHome() {
     </div>
   );
 
-  const statusBar = (
-    <div className="box-border w-full h-[62px] shrink-0 flex flex-row gap-[40px] p-[12px_24px_0px_24px] justify-between items-center bg-[#F5F5F5]">
-      <div className="text-[14px]/[normal] box-border text-[#1A1A1A] font-data font-semibold text-left [white-space:nowrap]">
-        9:41
-      </div>
-      <div className="box-border w-fit shrink-0 h-fit flex flex-row gap-[6px] justify-start items-center">
-        <div className="text-[14px]/[normal] box-border text-[#1A1A1A] font-caption font-normal text-left [white-space:nowrap]">
-          ◉◉◉◉
-        </div>
-        <div className="text-[14px]/[normal] box-border text-[#1A1A1A] font-data font-normal text-left [white-space:nowrap]">
-          100%
-        </div>
-      </div>
-    </div>
-  );
-
   if (!classId) {
     return (
-      <PhoneFrame className="bg-[#F5F5F5]">
+      <PhoneFrame className="bg-[#F5F5F5]" reserveSafeAreaTop safeAreaTopClassName="bg-[#F5F5F5]">
         <div className="flex w-full flex-1 flex-col items-center">
-          {statusBar}
+          <StatusBar />
           <div className="box-border w-full flex flex-col p-[12px_20px_16px_20px] bg-[#F5F5F5]">
             <div className="text-[20px]/[normal] text-[#1A1A1A] font-heading font-bold">班级</div>
           </div>
@@ -269,7 +254,7 @@ export default function ClassHome() {
               <div className="flex w-full flex-col gap-2.5 mt-2 px-6">
                 <button
                   className="h-[48px] w-full rounded-xl bg-[#0062FF] text-white text-[15px] font-body font-semibold active:scale-95 transition-transform shadow-lift"
-                  onClick={() => navigate('/join-class')}
+                  onClick={() => navigate('/join-class', { state: { from: location.pathname } })}
                 >
                   加入或创建班级
                 </button>
@@ -288,7 +273,7 @@ export default function ClassHome() {
   }
 
   return (
-    <PhoneFrame className="bg-[#F5F5F5]">
+    <PhoneFrame className="bg-[#F5F5F5]" reserveSafeAreaTop safeAreaTopClassName="bg-[#F5F5F5]">
       <input
         ref={logoInputRef}
         type="file"
@@ -297,7 +282,7 @@ export default function ClassHome() {
         onChange={handleLogoChange}
       />
       <div className="flex w-full flex-col items-center">
-        {statusBar}
+        <StatusBar />
 
         {/* Header */}
         <div className="box-border w-full flex flex-row p-[12px_20px_12px_20px] justify-between items-center bg-[#F5F5F5]">

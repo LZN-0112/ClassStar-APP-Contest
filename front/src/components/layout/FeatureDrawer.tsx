@@ -95,8 +95,8 @@ export default function FeatureDrawer({
       className={`fixed inset-0 z-[90] ${open ? '' : 'pointer-events-none'}`}
       aria-hidden={!open}
     >
-      <div className="absolute inset-0 flex items-stretch justify-center sm:items-center sm:p-6">
-        <div className="relative h-full w-full overflow-hidden sm:h-phone sm:w-phone sm:rounded-device">
+      <div className="absolute inset-0 flex items-stretch justify-center device:items-center device:p-6">
+        <div className="relative h-full w-full overflow-hidden device:h-phone device:w-phone device:rounded-device">
           {/* 遮罩 */}
           <div
             className={`absolute inset-0 bg-[#0B1526]/45 transition-opacity duration-300 ${
@@ -105,24 +105,22 @@ export default function FeatureDrawer({
             onClick={onClose}
           />
 
-          {/* 右侧抽屉 */}
+          {/* 右侧抽屉：真机上从状态栏下方开始，让整条状态栏始终被遮罩覆盖，避免白底白图标 */}
           <aside
             role="dialog"
             aria-modal="true"
             aria-label="全部功能"
-            className={`absolute right-0 top-0 flex h-full w-[320px] max-w-[88%] flex-col bg-white shadow-[-16px_0_48px_-16px_rgba(15,23,42,0.45)] transition-transform duration-300 ease-out sm:rounded-l-[28px] ${
+            className={`absolute right-0 flex w-[320px] max-w-[88%] flex-col bg-white shadow-[-16px_0_48px_-16px_rgba(15,23,42,0.45)] transition-transform duration-300 ease-out sm:rounded-l-[28px] ${
               open ? 'translate-x-0' : 'translate-x-full'
             }`}
+            style={
+              isNative
+                ? { top: 'var(--safe-top, 0px)', height: 'calc(100% - var(--safe-top, 0px))' }
+                : { top: 0, height: '100%' }
+            }
           >
-            {/* 头部（原生环境避开系统状态栏/挖孔） */}
-            <div
-              className="shrink-0 px-5 pt-5"
-              style={
-                isNative
-                  ? { paddingTop: 'calc(var(--safe-top, env(safe-area-inset-top, 0px)) + 20px)' }
-                  : undefined
-              }
-            >
+            {/* 头部 */}
+            <div className="shrink-0 px-5 pt-5">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[19px]/[normal] font-heading font-bold text-[#0F172A]">

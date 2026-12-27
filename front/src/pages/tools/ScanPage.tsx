@@ -1,12 +1,15 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Image, Zap, ZapOff } from 'lucide-react';
 import jsQR from 'jsqr';
 import { api } from '@/lib/api';
 import { toast } from 'sonner';
+import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
 
 export default function ScanPage() {
+  useStatusBarStyle(true); // 黑色相机背景 → 系统状态栏白色图标
   const navigate = useNavigate();
+  const location = useLocation();
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -191,7 +194,10 @@ export default function ScanPage() {
           // 已导入名单的班级需要学号，转到加入页补充
           if (err instanceof Error && (err.message.includes('学号') || err.message.includes('名单'))) {
             toast.info('该班级已导入名单，请填写学号后加入');
-            navigate(`/join-class?code=${encodeURIComponent(code)}`, { replace: true });
+            navigate(`/join-class?code=${encodeURIComponent(code)}`, {
+              replace: true,
+              state: location.state,
+            });
             return;
           }
           throw err;
@@ -365,7 +371,10 @@ export default function ScanPage() {
             </div>
 
             {/* Top bar */}
-            <div className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between px-4 pt-[env(safe-area-inset-top,12px)] pb-3">
+            <div
+              className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between px-4 pb-3"
+              style={{ paddingTop: 'calc(var(--safe-top, 0px) + 12px)' }}
+            >
               <button
                 onClick={() => navigate(-1)}
                 className="w-10 h-10 flex items-center justify-center rounded-[14px] bg-black/35 backdrop-blur-sm"
@@ -396,7 +405,10 @@ export default function ScanPage() {
       </div>
 
       {/* Bottom toolbar：浮在取景画面上，用透明渐变代替实心深色条 */}
-      <div className="absolute bottom-0 left-0 right-0 z-10 flex items-center justify-center gap-12 py-6 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] bg-gradient-to-t from-black/70 via-black/30 to-transparent">
+      <div
+        className="absolute bottom-0 left-0 right-0 z-10 flex items-center justify-center gap-12 pt-6 bg-gradient-to-t from-black/70 via-black/30 to-transparent"
+        style={{ paddingBottom: 'calc(var(--safe-bottom, 0px) + 16px)' }}
+      >
         <button
           onClick={() => fileInputRef.current?.click()}
           className="flex flex-col items-center gap-1.5"

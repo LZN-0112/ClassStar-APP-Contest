@@ -193,13 +193,15 @@
   }
 }
 
-/* 底部导航栏：类微信 TabBar 风格，固定于手机弧形底部区域 */
+/* 底部导航栏：类微信 TabBar 风格，固定于手机弧形底部区域
+   底部安全区同时读 env(safe-area-inset-bottom) 与原生注入的 --safe-bottom：
+   Android WebView 中 env() 通常为 0，三键导航时需靠 --safe-bottom 把 Tab 栏整体抬到系统导航栏之上（BUG-007） */
 .menu {
   display: flex;
   align-items: center;
   justify-content: space-around;
   width: 100%;
-  padding: 0.375rem 0 calc(0.375rem + env(safe-area-inset-bottom));
+  padding: 0.375rem 0 calc(0.375rem + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));
   background-color: #FFFFFF;
   border-top: 1px solid var(--component-shadow);
 }

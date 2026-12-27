@@ -6,6 +6,8 @@ import { useIsPrimaryPage } from '@/hooks/usePrimaryPage';
 interface PhoneFrameProps {
   children: ReactNode;
   className?: string;
+  /** 固定在手机壳内的背景层（不随内容滚动），如登录页的蓝色波浪渐变 */
+  background?: ReactNode;
   /** 真机下在滚动容器之外预留系统状态栏安全区，避免整页滚动时内容进入状态栏/挖孔区域 */
   reserveSafeAreaTop?: boolean;
   /** 安全区填充层的背景色，用于与页面顶部渐变色无缝衔接 */
@@ -24,6 +26,7 @@ interface PhoneFrameProps {
 export default function PhoneFrame({
   children,
   className,
+  background,
   reserveSafeAreaTop = false,
   safeAreaTopClassName,
   scrollerRef,
@@ -32,13 +35,19 @@ export default function PhoneFrame({
   const reserveTop = reserveSafeAreaTop && isNative;
 
   return (
-    <div className="flex h-[100dvh] w-full items-start justify-center overflow-x-hidden bg-gray-200 sm:items-center sm:p-6">
+    <div className="flex h-[100dvh] w-full items-start justify-center overflow-x-hidden bg-gray-200 device:items-center device:p-6">
       <div
         className={cn(
-          'relative flex h-full w-full flex-col overflow-hidden bg-background sm:h-phone sm:w-phone sm:rounded-device sm:shadow-lift',
+          'relative flex h-full w-full flex-col overflow-hidden bg-background device:h-phone device:w-phone device:rounded-device device:shadow-lift',
           className
         )}
       >
+        {/* 固定背景层：位于滚动容器之外，页面滚动时背景保持不动，不会露出白块 */}
+        {background ? (
+          <div aria-hidden className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+            {background}
+          </div>
+        ) : null}
         {/* 系统状态栏安全区：固定在滚动容器之外，页面滚动时内容不会进入状态栏/挖孔区域 */}
         {reserveTop ? (
           <div

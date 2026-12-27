@@ -1,15 +1,18 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import BackButton from '@/components/navigation/BackButton';
-import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
+import { useTopAreaStatusBar } from '@/hooks/useStatusBarStyle';
 import PhoneFrame from '@/components/layout/PhoneFrame';
 import { api } from '@/lib/api';
 import { saveBlobFile } from '@/lib/save-file';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 
 export default function ExportArchive() {
-  useStatusBarStyle(true); // 深色渐变头部 → 白色状态栏图标
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  // 顶部渐变头部位于状态栏下方时用白色图标，向上滚动越过头部后切回深色图标
+  useTopAreaStatusBar(scrollerRef, headerRef);
   const [searchParams] = useSearchParams();
   const { user } = useCurrentUser();
   const classId = user?.classId || '';
@@ -62,14 +65,17 @@ export default function ExportArchive() {
   };
 
   return (
-    <PhoneFrame>
+    <PhoneFrame scrollerRef={scrollerRef}>
       <div
+        ref={headerRef}
         data-pencil-name="Unified Header"
-        className="box-border w-full h-[267.99px] shrink-0 flex flex-col gap-0 justify-start items-start [background-image:linear-gradient(-0.602deg,_#eaf3ff_-5.192%,_#0b4fd6_98.566%,_#2e7dff_46.687%)] bg-no-repeat bg-[length:100%_100%] rounded-[0px_0px_24px_24px]"
+        className="relative box-border w-full h-[267.99px] shrink-0 flex flex-col gap-0 justify-start items-start [background-image:linear-gradient(-0.602deg,_#eaf3ff_-5.192%,_#0b4fd6_98.566%,_#2e7dff_46.687%)] bg-no-repeat bg-[length:100%_100%] rounded-[0px_0px_24px_24px]"
       >
+        {/* 顶部压暗层：提升系统状态栏白色图标在渐变上的可读性 */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[calc(var(--safe-top,0px)+36px)] bg-gradient-to-b from-[rgba(4,22,66,0.25)] to-transparent" />
         <div
           data-pencil-name="Status Bar"
-          className="box-border w-full h-[62px] shrink-0 flex flex-row gap-0 p-[12px_24px_0px_24px] justify-between items-center bg-[#00000000]"
+          className="relative z-[1] box-border w-full h-[62px] shrink-0 flex flex-row gap-0 p-[12px_24px_0px_24px] justify-between items-center bg-[#00000000]"
         >
           <div
             data-pencil-name="Time"

@@ -108,7 +108,10 @@ export default function ErrorDashboard() {
   return (
     <div className="min-h-screen bg-[#F5F7FA] pb-20">
       {/* Header */}
-      <div className="sticky top-0 z-10 bg-white border-b border-[#E5E7EB] px-4 py-3 flex items-center gap-3">
+      <div
+        className="sticky top-0 z-10 bg-white border-b border-[#E5E7EB] px-4 pb-3 flex items-center gap-3"
+        style={{ paddingTop: 'calc(var(--safe-top, 0px) + 12px)' }}
+      >
         <button
           onClick={() => navigate(-1)}
           className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F3F4F6] active:opacity-70"

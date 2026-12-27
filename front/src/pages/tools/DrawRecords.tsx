@@ -131,9 +131,9 @@ export default function DrawRecords() {
   const hasMore = records.length < total;
 
   return (
-    <div className="flex min-h-[100dvh] w-full items-start justify-center overflow-x-hidden overflow-y-auto bg-gray-200 sm:items-center sm:p-6">
+    <div className="flex min-h-[100dvh] w-full items-start justify-center overflow-x-hidden overflow-y-auto bg-gray-200 device:items-center device:p-6">
       <div
-        className="relative flex h-[100dvh] w-full flex-col overflow-hidden sm:h-phone sm:w-phone sm:rounded-device sm:shadow-lift"
+        className="relative flex h-[100dvh] w-full flex-col overflow-hidden device:h-phone device:w-phone device:rounded-device device:shadow-lift"
         style={{ backgroundImage: 'linear-gradient(180deg, #D8EDFF 0%, #EAF5FF 46%, #F8FCFF 100%)' }}
       >
         {/* Status Bar */}

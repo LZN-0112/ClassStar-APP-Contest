@@ -1,20 +1,27 @@
+import { useRef } from 'react';
 import BackButton from '@/components/navigation/BackButton';
-import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
+import { useTopAreaStatusBar } from '@/hooks/useStatusBarStyle';
 import PhoneFrame from '@/components/layout/PhoneFrame';
 import { toast } from 'sonner';
 
 export default function DownloadStats() {
-  useStatusBarStyle(true); // 深色渐变头部 → 白色状态栏图标
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  // 顶部渐变头部位于状态栏下方时用白色图标，向上滚动越过头部后切回深色图标
+  useTopAreaStatusBar(scrollerRef, headerRef);
 
   return (
-    <PhoneFrame>
+    <PhoneFrame scrollerRef={scrollerRef}>
       <div
+                ref={headerRef}
                 data-pencil-name="Unified Header"
-                className="box-border w-full h-[267.99px] shrink-0 flex flex-col gap-0 justify-start items-start [background-image:linear-gradient(-140.233deg,_#6B8CB0_12.918%,_#AFCBE6_88.664%)] bg-no-repeat bg-[length:100%_100%] rounded-[0px_0px_24px_24px]"
+                className="relative box-border w-full h-[267.99px] shrink-0 flex flex-col gap-0 justify-start items-start [background-image:linear-gradient(-140.233deg,_#6B8CB0_12.918%,_#AFCBE6_88.664%)] bg-no-repeat bg-[length:100%_100%] rounded-[0px_0px_24px_24px]"
               >
+                {/* 顶部压暗层：提升系统状态栏白色图标在渐变上的可读性 */}
+                <div className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[calc(var(--safe-top,0px)+36px)] bg-gradient-to-b from-[rgba(9,30,66,0.28)] to-transparent" />
                 <div
                   data-pencil-name="Status Bar"
-                  className="box-border w-full h-[62px] shrink-0 flex flex-row gap-0 p-[12px_24px_0px_24px] justify-between items-center bg-[#00000000]"
+                  className="relative z-[1] box-border w-full h-[62px] shrink-0 flex flex-row gap-0 p-[12px_24px_0px_24px] justify-between items-center bg-[#00000000]"
                 >
                   <div
                     data-pencil-name="Time"

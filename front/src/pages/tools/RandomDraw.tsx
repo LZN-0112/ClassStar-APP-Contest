@@ -402,45 +402,45 @@ export default function RandomDraw() {
   );
 
   return (
-    <div className="flex min-h-[100dvh] w-full items-start justify-center overflow-x-hidden bg-gray-200 sm:items-center sm:p-6">
+    <div className="flex min-h-[100dvh] w-full items-start justify-center overflow-x-hidden bg-gray-200 device:items-center device:p-6">
       <div
-        className="relative flex h-[100dvh] w-full flex-col overflow-hidden sm:h-phone sm:w-phone sm:rounded-device sm:shadow-lift"
+        className="relative flex h-[100dvh] w-full flex-col overflow-hidden device:h-phone device:w-phone device:rounded-device device:shadow-lift"
         style={{ backgroundImage: 'linear-gradient(180deg, #D8EDFF 0%, #EAF5FF 46%, #F8FCFF 100%)' }}
       >
+        {/* Status Bar：固定在滚动容器外，滚动时标题与返回键不会滑进系统状态栏 */}
+        <div
+          data-pencil-name="Status Bar"
+          className="box-border flex h-[62px] w-full shrink-0 flex-row items-center justify-between gap-0 bg-transparent p-[12px_24px_0px_24px]"
+        >
+          <div className="font-data text-[14px]/[normal] font-semibold text-[#12395C]">9:41</div>
+          <div className="flex h-fit w-fit shrink-0 flex-row items-center justify-start gap-[6px]">
+            <div className="font-caption text-[14px]/[normal] font-normal text-[#12395C]">◉◉◉◉</div>
+            <div className="font-data text-[14px]/[normal] font-normal text-[#12395C]">100%</div>
+          </div>
+        </div>
+
+        {/* Header */}
+        <div className="relative box-border flex h-[48px] w-full shrink-0 flex-row items-center justify-between px-4">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="flex h-10 w-10 shrink-0 items-center justify-center text-[#12395C] transition-opacity active:opacity-60"
+            aria-label="返回"
+          >
+            <ChevronLeft className="h-6 w-6" strokeWidth={2} />
+          </button>
+          <div className="font-heading text-[17px]/[normal] font-bold text-[#12395C]">随机抽签</div>
+          <button
+            type="button"
+            onClick={() => navigate('/draw-rules')}
+            className="flex h-8 shrink-0 items-center justify-center rounded-full bg-white/60 px-3 font-body text-[12px]/[normal] font-medium text-[#1F2937] transition-transform active:scale-95"
+          >
+            规则
+          </button>
+        </div>
+
         {/* 页面内容（可滚动，保证小屏也能看到按钮） */}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
-          {/* Status Bar */}
-          <div
-            data-pencil-name="Status Bar"
-            className="box-border flex h-[62px] w-full shrink-0 flex-row items-center justify-between gap-0 bg-transparent p-[12px_24px_0px_24px]"
-          >
-            <div className="font-data text-[14px]/[normal] font-semibold text-[#12395C]">9:41</div>
-            <div className="flex h-fit w-fit shrink-0 flex-row items-center justify-start gap-[6px]">
-              <div className="font-caption text-[14px]/[normal] font-normal text-[#12395C]">◉◉◉◉</div>
-              <div className="font-data text-[14px]/[normal] font-normal text-[#12395C]">100%</div>
-            </div>
-          </div>
-
-          {/* Header */}
-          <div className="relative box-border flex h-[48px] w-full shrink-0 flex-row items-center justify-between px-4">
-            <button
-              type="button"
-              onClick={() => navigate(-1)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center text-[#12395C] transition-opacity active:opacity-60"
-              aria-label="返回"
-            >
-              <ChevronLeft className="h-6 w-6" strokeWidth={2} />
-            </button>
-            <div className="font-heading text-[17px]/[normal] font-bold text-[#12395C]">随机抽签</div>
-            <button
-              type="button"
-              onClick={() => navigate('/draw-rules')}
-              className="flex h-8 shrink-0 items-center justify-center rounded-full bg-white/60 px-3 font-body text-[12px]/[normal] font-medium text-[#1F2937] transition-transform active:scale-95"
-            >
-              规则
-            </button>
-          </div>
-
           {/* 舞台：一颗玻璃球 + 围着它转的彩球 */}
           <div className="relative box-border min-h-[360px] w-full flex-1">
             <motion.div

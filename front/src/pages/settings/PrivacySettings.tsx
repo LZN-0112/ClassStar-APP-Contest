@@ -91,11 +91,12 @@ export default function PrivacySettings() {
       <SettingsHeader title="隐私设置" />
               <div
                 data-pencil-name="Content"
-                className="box-border w-full [flex:1_1_0] flex flex-col gap-0 justify-start items-start bg-[#FFFFFF]"
+                className="box-border w-full [flex:1_1_0] min-h-0 overflow-y-auto overscroll-y-contain flex flex-col gap-0 justify-start items-start bg-[#FFFFFF]"
               >
                 <div
                   data-pencil-name="Body"
-                  className="box-border w-full [flex:1_1_0] flex flex-col gap-4 p-[16px_20px_20px_20px] justify-start items-start"
+                  className="box-border w-full [flex:1_1_0] flex flex-col gap-4 p-[16px_20px_0px_20px] justify-start items-start"
+                  style={{ paddingBottom: 'calc(20px + var(--safe-bottom, 0px))' }}
                 >
                   <div
                     data-pencil-name="Card"

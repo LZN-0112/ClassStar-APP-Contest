@@ -4,46 +4,61 @@ import { StatusBar as CapStatusBar, Style } from '@capacitor/status-bar';
 /** 是否运行在原生 App（真机/模拟器）中；浏览器/微信小程序里为 false */
 export const isNative = Capacitor.isNativePlatform();
 
-/**
- * 读取原生安全区并写入 CSS 变量。
- * 需要重复调用：应用启动瞬间 WindowInsets 可能尚未就绪（返回 0），
- * 折叠/旋转/切换导航方式后也会变化，否则底部固定栏会被系统手势条或三键导航遮挡。
- */
-function applySafeArea(): void {
-  const bridge = (window as unknown as {
-    AndroidBridge?: { getStatusBarHeight?: () => number; getNavigationBarHeight?: () => number };
-  }).AndroidBridge;
-  if (!bridge) return;
-  const dpr = window.devicePixelRatio || 1;
-  const top = typeof bridge.getStatusBarHeight === 'function' ? bridge.getStatusBarHeight() : 0;
-  if (top > 0) {
-    // 桥返回物理像素，需除以 devicePixelRatio 换算成 CSS 像素
-    document.documentElement.style.setProperty('--safe-top', `${top / dpr}px`);
-  }
-  const bottom = typeof bridge.getNavigationBarHeight === 'function' ? bridge.getNavigationBarHeight() : 0;
-  if (bottom > 0) {
-    document.documentElement.style.setProperty('--safe-bottom', `${bottom / dpr}px`);
-  }
+interface AndroidBridgeLike {
+  getSafeAreaTop?: () => number;
+  getSafeAreaBottom?: () => number;
+  getStatusBarHeight?: () => number;
+  getNavigationBarHeight?: () => number;
 }
 
 /**
- * App 启动时初始化沉浸式状态栏（仅真机/模拟器生效，H5 预览不受影响）。
- * - setOverlaysWebView({ overlay: true })：WebView 铺满到系统状态栏后面（内容从屏幕最顶开始）
+ * 读取原生安全区并写入 CSS 变量。
+ * 优先使用 getSafeAreaTop / getSafeAreaBottom：原生会返回「WebView 实际被系统栏占用的高度」，
+ * 如果某机型没能让 WebView 铺到状态栏后面（WebView 自身已下移），重叠高度为 0，页面不会再叠一次间距。
+ * 启动瞬间 WindowInsets 可能尚未就绪，需要延迟补测；原生 insets 变化时也会通过 __bwxRefreshSafeArea 主动刷新。
+ */
+function applySafeArea(): void {
+  if (!isNative) return;
+  const bridge = (window as unknown as { AndroidBridge?: AndroidBridgeLike }).AndroidBridge;
+  if (!bridge) return;
+  const dpr = window.devicePixelRatio || 1;
+  // 桥返回物理像素，需除以 devicePixelRatio 换算成 CSS 像素
+  const topRaw =
+    typeof bridge.getSafeAreaTop === 'function'
+      ? bridge.getSafeAreaTop()
+      : typeof bridge.getStatusBarHeight === 'function'
+        ? bridge.getStatusBarHeight()
+        : 0;
+  const bottomRaw =
+    typeof bridge.getSafeAreaBottom === 'function'
+      ? bridge.getSafeAreaBottom()
+      : typeof bridge.getNavigationBarHeight === 'function'
+        ? bridge.getNavigationBarHeight()
+        : 0;
+  document.documentElement.style.setProperty('--safe-top', `${Math.max(0, topRaw) / dpr}px`);
+  document.documentElement.style.setProperty('--safe-bottom', `${Math.max(0, bottomRaw) / dpr}px`);
+}
+
+/**
+ * App 启动时初始化状态栏（仅真机/模拟器生效，H5 预览不受影响）。
+ * - 窗口沉浸式（WebView 铺到状态栏后面）统一由原生 MainActivity 控制，这里不再调用
+ *   setOverlaysWebView / setBackgroundColor：它们在 Android 15 上已失效，且旧 flags 会与原生 EdgeToEdge 互相覆盖，
+ *   导致部分机型 WebView 掉回状态栏下方、顶部出现色带
  * - 默认深色图标（多数页面为浅色头部）；页面可按背景用 useStatusBarStyle 覆盖
- * - 顶部安全区通过 CSS env(safe-area-inset-top) 提供（见 index.html 的 viewport-fit=cover）
+ * - 顶部/底部安全区通过原生桥写入 --safe-top / --safe-bottom
  */
 export async function initStatusBar(): Promise<void> {
   if (!isNative) return;
   try {
     // 标记原生环境：用于 CSS 隐藏各页面内联的模拟状态栏(9:41/100%)
     document.documentElement.classList.add('is-native');
+    // 供原生在 insets 变化时主动回调刷新
+    (window as unknown as { __bwxRefreshSafeArea?: () => void }).__bwxRefreshSafeArea = applySafeArea;
     applySafeArea();
     // 启动瞬间 insets 可能为 0，布局完成后再补测一次
     window.setTimeout(applySafeArea, 300);
     window.addEventListener('resize', applySafeArea);
-    await CapStatusBar.setOverlaysWebView({ overlay: true });
-    // 状态栏背景透明，露出 App 头部/首页背景（避免顶部出现不透明白条）
-    await CapStatusBar.setBackgroundColor({ color: '#00000000' });
+    window.visualViewport?.addEventListener('resize', applySafeArea);
     await CapStatusBar.setStyle({ style: Style.Light });
   } catch (e) {
     console.warn('[statusbar] init failed', e);

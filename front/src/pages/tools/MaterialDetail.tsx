@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import PageLayout from '@/components/layout/PageLayout';
+import LightStatusBar from '@/components/layout/LightStatusBar';
 import { api } from '@/lib/api';
 import {
   downloadMaterialFile,
@@ -304,6 +305,7 @@ export default function MaterialDetail() {
           role="presentation"
           onClick={() => setPreviewOpen(false)}
         >
+          <LightStatusBar />
           <button
             type="button"
             aria-label="关闭预览"

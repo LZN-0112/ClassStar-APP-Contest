@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, Users, Shuffle, Award, RotateCcw, Megaphone, AlertCircle } from 'lucide-react';
+import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
 
 const rules = [
   {
@@ -35,34 +36,35 @@ const rules = [
 ];
 
 export default function DrawRules() {
+  useStatusBarStyle(false); // 浅色渐变背景 → 深色状态栏图标
   const navigate = useNavigate();
 
   return (
-    <div className="flex min-h-[100dvh] w-full items-start justify-center overflow-x-hidden overflow-y-auto bg-gray-200 sm:items-center sm:p-6">
+    <div className="flex min-h-[100dvh] w-full items-start justify-center overflow-x-hidden overflow-y-auto bg-gray-200 device:items-center device:p-6">
       <div
-        className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-background sm:h-phone sm:w-phone sm:rounded-device sm:shadow-lift"
+        className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-background device:h-phone device:w-phone device:rounded-device device:shadow-lift"
         style={{ backgroundImage: 'linear-gradient(180deg, #85C5F4 0%, #F1F8FE 100%)' }}
       >
-        <div className="relative flex flex-1 flex-col items-center overflow-y-auto overflow-x-hidden">
-          <div className="flex w-full min-h-full flex-col items-center">
-            {/* Status Bar */}
-            <div
-              data-pencil-name="Status Bar"
-              className="box-border flex h-[62px] w-full shrink-0 flex-row items-center justify-between gap-0 bg-transparent p-[12px_24px_0px_24px]"
-            >
-              <div className="box-border text-left font-data text-[14px]/[normal] font-semibold text-[#1A1A1A] [white-space:nowrap]">
-                9:41
-              </div>
-              <div className="box-border flex h-fit w-fit shrink-0 flex-row items-center justify-start gap-[6px]">
-                <div className="box-border text-left font-caption text-[14px]/[normal] font-normal text-[#1A1A1A] [white-space:nowrap]">
-                  ◉◉◉
-                </div>
-                <div className="box-border text-left font-data text-[14px]/[normal] font-normal text-[#1A1A1A] [white-space:nowrap]">
-                  100%
-                </div>
-              </div>
+        {/* Status Bar：固定在滚动容器外，滚动时返回键与标题不会滑进系统状态栏 */}
+        <div
+          data-pencil-name="Status Bar"
+          className="box-border flex h-[62px] w-full shrink-0 flex-row items-center justify-between gap-0 bg-transparent p-[12px_24px_0px_24px]"
+        >
+          <div className="box-border text-left font-data text-[14px]/[normal] font-semibold text-[#1A1A1A] [white-space:nowrap]">
+            9:41
+          </div>
+          <div className="box-border flex h-fit w-fit shrink-0 flex-row items-center justify-start gap-[6px]">
+            <div className="box-border text-left font-caption text-[14px]/[normal] font-normal text-[#1A1A1A] [white-space:nowrap]">
+              ◉◉◉
             </div>
+            <div className="box-border text-left font-data text-[14px]/[normal] font-normal text-[#1A1A1A] [white-space:nowrap]">
+              100%
+            </div>
+          </div>
+        </div>
 
+        <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto overflow-x-hidden">
+          <div className="flex w-full min-h-full flex-col items-center">
             {/* Content */}
             <div
               data-pencil-name="Content"

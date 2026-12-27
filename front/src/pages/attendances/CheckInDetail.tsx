@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG, QRCodeCanvas } from 'qrcode.react';
 import PageLayout from '@/components/layout/PageLayout';
+import LightStatusBar from '@/components/layout/LightStatusBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { api } from '@/lib/api';
@@ -938,7 +939,8 @@ export default function CheckInDetail() {
 
       {selfieViewer && (
         <div className="fixed inset-0 z-[60] flex flex-col bg-black">
-          <div className="flex items-center gap-3 px-4 pb-2 pt-[calc(env(safe-area-inset-top)+12px)] text-white">
+          <LightStatusBar />
+          <div className="flex items-center gap-3 px-4 pb-2 pt-[calc(var(--safe-top,0px)+12px)] text-white">
             <div className="min-w-0 flex-1">
               <div className="truncate text-[14px] font-medium">{selfieViewer.name}</div>
               <div className="text-[11px] text-white/60">拍照签到照片</div>
@@ -958,7 +960,7 @@ export default function CheckInDetail() {
               <X className="h-5 w-5" />
             </button>
           </div>
-          <div className="relative flex flex-1 items-center justify-center overflow-hidden px-3 pb-[calc(env(safe-area-inset-bottom)+16px)]">
+          <div className="relative flex flex-1 items-center justify-center overflow-hidden px-3 pb-[calc(var(--safe-bottom,0px)+16px)]">
             {selfieViewer.url ? (
               <img
                 src={selfieViewer.url}

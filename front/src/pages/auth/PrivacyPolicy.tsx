@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import PhoneFrame from '@/components/layout/PhoneFrame';
+import StatusBar from '@/components/layout/StatusBar';
 
 const sections = [
   {
@@ -135,25 +136,11 @@ export default function PrivacyPolicy() {
   const navigate = useNavigate();
 
   return (
-    <PhoneFrame className="bg-white">
-      <div className="relative box-border w-full flex-1 overflow-y-auto bg-[#FFFFFF]">
-        {/* Status Bar */}
-        <div className="box-border flex h-[62px] w-full shrink-0 flex-row items-center justify-between gap-0 bg-[#FFFFFF] p-[12px_24px_0px_24px]">
-          <div className="box-border text-left font-data text-[14px]/[normal] font-semibold text-[#1A1A1A] [white-space:nowrap]">
-            9:41
-          </div>
-          <div className="box-border flex h-fit w-fit shrink-0 flex-row items-center justify-start gap-[6px]">
-            <div className="box-border text-left font-caption text-[14px]/[normal] font-normal text-[#1A1A1A] [white-space:nowrap]">
-              ◉◉
-            </div>
-            <div className="box-border text-left font-data text-[14px]/[normal] font-normal text-[#1A1A1A] [white-space:nowrap]">
-              100%
-            </div>
-          </div>
-        </div>
+    <PhoneFrame className="bg-white" reserveSafeAreaTop safeAreaTopClassName="bg-white">
+      <StatusBar />
 
-        {/* Header */}
-        <div className="box-border flex h-[56px] w-full shrink-0 flex-row items-center gap-[12px] bg-[#FFFFFF] px-[16px]">
+      {/* Header：吸顶固定，由 PhoneFrame 外层滚动容器负责滚动 */}
+      <div className="sticky top-0 z-10 box-border flex h-[56px] w-full shrink-0 flex-row items-center gap-[12px] bg-[#FFFFFF] px-[16px]">
           <button
             type="button"
             onClick={() => navigate(-1)}
@@ -178,7 +165,7 @@ export default function PrivacyPolicy() {
         </div>
 
         {/* Content */}
-        <div className="box-border w-full flex-1 overflow-y-auto bg-[#F5F5F5] p-[16px]">
+        <div className="box-border w-full bg-[#F5F5F5] p-[16px] pb-[calc(var(--safe-bottom,0px)+16px)]">
           <div className="mb-[16px] rounded-lg bg-[#FFFFFF] p-[16px] [box-shadow:0px_2px_8px_0px_#0000000D]">
             <p className="font-body text-[13px]/[22px] font-normal text-[#4B5563]">
               更新日期：2026年11月14日
@@ -207,7 +194,6 @@ export default function PrivacyPolicy() {
             </p>
           </div>
         </div>
-      </div>
     </PhoneFrame>
   );
 }

@@ -13,6 +13,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import PageLayout from '@/components/layout/PageLayout';
+import LightStatusBar from '@/components/layout/LightStatusBar';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { api, resolveFileUrl } from '@/lib/api';
 import { toast } from 'sonner';
@@ -536,7 +537,7 @@ export default function ActivityDetail() {
           )}
         </div>
 
-        <div className="sticky bottom-0 z-10 -mx-5 -mb-[calc(20px+env(safe-area-inset-bottom))] mt-1 border-t border-[#E2E8F0] bg-white px-5 pt-3 pb-[calc(20px+env(safe-area-inset-bottom))]">
+        <div className="sticky bottom-0 z-10 -mx-5 -mb-[calc(20px+var(--safe-bottom,0px))] mt-1 border-t border-[#E2E8F0] bg-white px-5 pt-3 pb-[calc(20px+var(--safe-bottom,0px))]">
           {(countdown || remaining !== null) && (
             <div className="mb-2 flex items-center justify-between text-[12px] font-medium text-[#64748B]">
               <span>
@@ -566,11 +567,12 @@ export default function ActivityDetail() {
             onClick={() => setPreviewIndex(null)}
             role="presentation"
           >
+            <LightStatusBar />
             <button
               type="button"
               aria-label="关闭预览"
               onClick={() => setPreviewIndex(null)}
-              className="absolute right-4 top-[calc(16px+env(safe-area-inset-top))] flex h-9 w-9 items-center justify-center rounded-[14px] bg-white/15 text-white"
+              className="absolute right-4 top-[calc(16px+var(--safe-top,0px))] flex h-9 w-9 items-center justify-center rounded-[14px] bg-white/15 text-white"
             >
               <X className="h-5 w-5" />
             </button>
@@ -608,7 +610,7 @@ export default function ActivityDetail() {
                 <ChevronRight className="h-6 w-6" />
               </button>
             )}
-            <span className="absolute bottom-[calc(24px+env(safe-area-inset-bottom))] rounded-full bg-white/15 px-3 py-1 text-[12px] font-medium text-white">
+            <span className="absolute bottom-[calc(24px+var(--safe-bottom,0px))] rounded-full bg-white/15 px-3 py-1 text-[12px] font-medium text-white">
               {previewIndex + 1} / {galleryImages.length}
             </span>
           </div>
