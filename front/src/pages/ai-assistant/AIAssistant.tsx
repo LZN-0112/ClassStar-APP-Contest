@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import PhoneFrame from '@/components/layout/PhoneFrame';
 import UnifiedHeader from '@/components/layout/UnifiedHeader';
 import { api, ApiResponse } from '@/lib/api';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useSpeech } from '@/hooks/useSpeech';
+import { useAiFloatEnabled } from '@/hooks/useAiFloatEnabled';
 import { toast } from 'sonner';
 import {
   ArrowUp,
@@ -287,6 +288,7 @@ const QUICK_ACTIONS = [
 
 export default function AIAssistant() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useCurrentUser();
   const classId = user?.classId;
 
@@ -302,13 +304,24 @@ export default function AIAssistant() {
     () => chatCache?.correcting ?? null,
   );
   const [input, setInput] = useState(() => chatCache?.input ?? '');
-  const [aiStatus, setAiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [aiStatus, setAiStatus] = useState<'checking' | 'online' | 'offline'>(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem('aiStatusCache') || 'null');
+      if ((cached?.status === 'online' || cached?.status === 'offline') && Date.now() - cached.at < 5 * 60 * 1000) {
+        return cached.status;
+      }
+    } catch {
+      // 缓存损坏则忽略
+    }
+    return 'checking';
+  });
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [cancelArmed, setCancelArmed] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyList, setHistoryList] = useState<AssistantRecord[]>([]);
+  const [aiFloatEnabled, setAiFloatEnabled] = useAiFloatEnabled();
 
   const chatRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -388,13 +401,17 @@ export default function AIAssistant() {
     });
   }, [messages, stage, intent, draft, aiFields, awaitingField, published, duplicate, correcting, input]);
 
-  // 顶部“在线”取自后端真实探测结果：进入页面查一次，之后每分钟刷新
+  // 顶部“在线”读取后端后台定时探测的结果：进入页面取一次缓存，之后每分钟刷新
   useEffect(() => {
     let alive = true;
     const check = async () => {
       try {
         const res = await api.get<ApiResponse<{ status: 'online' | 'offline' }>>('/ai/assistant/status');
-        if (alive) setAiStatus(res.data?.data?.status === 'online' ? 'online' : 'offline');
+        if (alive) {
+          const status = res.data?.data?.status === 'online' ? 'online' : 'offline';
+          setAiStatus(status);
+          localStorage.setItem('aiStatusCache', JSON.stringify({ status, at: Date.now() }));
+        }
       } catch {
         if (alive) setAiStatus('offline');
       }
@@ -570,6 +587,17 @@ export default function AIAssistant() {
     },
     [awaitingField, canPublish, classId, correcting, draft, intent, published, pushMessage, replyPublishDenied, stage],
   );
+
+  // 从数据页「问 AI」带问题跳转过来：自动发送一次并清掉地址参数，避免刷新时重复提问
+  const autoAskedRef = useRef(false);
+  useEffect(() => {
+    if (autoAskedRef.current) return;
+    const question = new URLSearchParams(location.search).get('q')?.trim();
+    if (!question) return;
+    autoAskedRef.current = true;
+    navigate('/ai-assistant', { replace: true });
+    void submit(question);
+  }, [location.search, navigate, submit]);
 
   const startRecording = useCallback(async () => {
     if (busy || speech.recognizing) return;
@@ -1133,6 +1161,37 @@ export default function AIAssistant() {
                     })}
                   </div>
                 </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={aiFloatEnabled}
+                  aria-label="首页悬浮窗"
+                  onClick={() => setAiFloatEnabled(!aiFloatEnabled)}
+                  className="mt-3 flex w-full items-center gap-3 rounded-[18px] border border-white bg-white/70 px-3.5 py-3 text-left shadow-[0_20px_44px_-34px_rgba(10,40,90,0.55)] backdrop-blur-md transition active:scale-[0.99]"
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[#EAF3FF] text-[#0B66FF]">
+                    <Sparkles className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[12.5px] font-medium text-[#1B2A44]">首页悬浮窗</span>
+                    <span className="mt-0.5 block text-[10.5px] leading-relaxed text-[#8A9BB3]">
+                      {aiFloatEnabled ? '已开启，可在首页自由拖动位置' : '已关闭，首页不再显示悬浮窗'}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`relative h-[24px] w-[42px] shrink-0 rounded-full transition-colors duration-200 ${
+                      aiFloatEnabled ? 'bg-[#0B66FF]' : 'bg-[#D6E0EE]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-[2px] h-[20px] w-[20px] rounded-full bg-white shadow-[0_2px_6px_rgba(15,40,90,0.25)] transition-transform duration-200 ${
+                        aiFloatEnabled ? 'translate-x-[20px]' : 'translate-x-[2px]'
+                      }`}
+                    />
+                  </span>
+                </button>
               </div>
             </div>
           ) : (

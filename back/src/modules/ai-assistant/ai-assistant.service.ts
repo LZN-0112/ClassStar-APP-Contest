@@ -4,9 +4,11 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Interval } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../../common/database/prisma.service';
@@ -182,11 +184,13 @@ const MESSAGE_TYPE_LABEL: Record<string, string> = {
 const pad = (n: number) => String(n).padStart(2, '0');
 
 @Injectable()
-export class AiAssistantService {
+export class AiAssistantService implements OnModuleInit {
   private readonly logger = new Logger(AiAssistantService.name);
 
-  /** 状态探测结果缓存，避免前端轮询频繁打上游 */
+  /** 后台探测后的状态缓存：前端直接读取，不再每次请求都等待上游探测 */
   private statusCache: { at: number; result: AssistantStatusResult } | null = null;
+  private statusProbeInFlight: Promise<AssistantStatusResult> | null = null;
+  private readonly statusRefreshIntervalMs = 30_000;
 
   /** 问答多轮上下文（按用户+班级隔离，仅存内存，10 分钟过期） */
   private readonly askHistory = new Map<string, { at: number; turns: { role: 'user' | 'assistant'; content: string }[] }>();
@@ -199,12 +203,52 @@ export class AiAssistantService {
     private readonly push: PushService,
   ) {}
 
-  /** AI 服务实时可用性：检查密钥配置 + 用 /models 轻量探测上游连通性 */
+  /** 服务启动即探测一次，让首个进入 AI 页面的用户也能秒开 */
+  onModuleInit() {
+    this.triggerStatusRefresh();
+  }
+
+  /** 后台定时刷新 AI 可用性，前端读取缓存结果 */
+  @Interval(30_000)
+  handleStatusInterval() {
+    this.triggerStatusRefresh();
+  }
+
+  private triggerStatusRefresh() {
+    void this.refreshStatus().catch((error) => {
+      this.logger.warn(`AI 状态后台刷新异常：${(error as Error).message}`);
+    });
+  }
+
+  /** AI 服务可用性：有缓存直接返回；缓存为空时当场探测一次 */
   async getStatus(): Promise<AssistantStatusResult> {
-    if (this.statusCache && Date.now() - this.statusCache.at < 30_000) {
+    if (this.statusCache) {
+      // 定时任务意外停滞时兜底触发后台刷新，仍立即返回旧结果
+      if (Date.now() - this.statusCache.at > this.statusRefreshIntervalMs * 3) {
+        this.triggerStatusRefresh();
+      }
       return this.statusCache.result;
     }
+    return this.refreshStatus();
+  }
 
+  /** 刷新探测结果（并发调用共享同一次探测） */
+  private async refreshStatus(): Promise<AssistantStatusResult> {
+    if (!this.statusProbeInFlight) {
+      this.statusProbeInFlight = this.probeStatus()
+        .then((result) => {
+          this.statusCache = { at: Date.now(), result };
+          return result;
+        })
+        .finally(() => {
+          this.statusProbeInFlight = null;
+        });
+    }
+    return this.statusProbeInFlight;
+  }
+
+  /** 检查密钥配置 + 用 /models 轻量探测上游连通性 */
+  private async probeStatus(): Promise<AssistantStatusResult> {
     const apiKey = this.config.get<string>('AI_API_KEY')?.trim();
     const model = this.config.get<string>('AI_MODEL') || 'qwen-plus';
     const baseUrl = (this.config.get<string>('AI_BASE_URL') || 'https://dashscope.aliyuncs.com/compatible-mode/v1').replace(/\/+$/, '');
@@ -238,7 +282,6 @@ export class AiAssistantService {
       }
     }
 
-    this.statusCache = { at: Date.now(), result };
     return result;
   }
 
@@ -699,7 +742,7 @@ export class AiAssistantService {
         select: { title: true, deadline: true },
       }),
       this.prisma.messages.findMany({
-        where: { class_id: classId },
+        where: { class_id: classId, status: { not: 'scheduled' } },
         orderBy: { created_at: 'desc' },
         take: 3,
         select: { title: true, require_ack: true },

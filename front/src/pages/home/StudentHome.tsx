@@ -1,13 +1,14 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import PhoneFrame from '@/components/layout/PhoneFrame';
 import FeatureDrawer from '@/components/layout/FeatureDrawer';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { isNative } from '@/lib/capacitor';
-import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
+import { useTopAreaStatusBar } from '@/hooks/useStatusBarStyle';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useUnreadCount } from '@/hooks/useUnreadCount';
 import OrgSwitcher from '@/components/org/OrgSwitcher';
 import PomodoroMiniCard from '@/components/pomodoro/PomodoroMiniCard';
+import AiFloatAssistant from '@/components/home/AiFloatAssistant';
 import { api, ApiResponse, resolveFileUrl } from '@/lib/api';
 import { getFeatureGroups } from '@/config/featureItems';
 import {
@@ -219,6 +220,85 @@ function pickHomeAttendance(list: HomeAttendanceRaw[]): HomeAttendanceCard | nul
   return null;
 }
 
+/** 悬浮球气泡里展示的任务标题，过长时截断 */
+function truncateAiTaskTitle(title: string): string {
+  const clean = title.trim() || '待办任务';
+  return clean.length > 12 ? `${clean.slice(0, 12)}…` : clean;
+}
+
+/** 给首页 AI 悬浮球生成动态提醒文案，按紧急程度排序 */
+function buildAiFloatTipMessages({
+  pendingTasks,
+  pendingCount,
+  unreadTotal,
+  taskStatsState,
+  attendanceState,
+}: {
+  pendingTasks: PendingTask[];
+  pendingCount: number;
+  unreadTotal: number;
+  taskStatsState: 'loading' | 'ready' | 'error';
+  attendanceState?: HomeAttendanceCard['state'] | null;
+}): string[] {
+  const tips: string[] = [];
+  const now = Date.now();
+
+  if (taskStatsState === 'ready') {
+    const soonest = pendingTasks
+      .map((task) => ({
+        task,
+        deadline: task.deadline ?? '',
+        deadlineMs: task.deadline ? new Date(task.deadline).getTime() : NaN,
+      }))
+      .filter((item) => item.deadline && Number.isFinite(item.deadlineMs) && item.deadlineMs > now)
+      .sort((a, b) => a.deadlineMs - b.deadlineMs)[0];
+
+    if (soonest) {
+      const diff = soonest.deadlineMs - now;
+      const title = truncateAiTaskTitle(soonest.task.title);
+      const { day, time } = formatScheduleParts(soonest.deadline);
+      if (diff <= 2 * 3600000) {
+        const minutes = Math.max(1, Math.ceil(diff / 60000));
+        if (minutes < 60) {
+          tips.push(`《${title}》不到 ${minutes} 分钟就截止了，要我帮你处理吗？`);
+        } else {
+          const hours = Math.max(1, Math.ceil(diff / 3600000));
+          tips.push(`《${title}》还有不到 ${hours} 小时就截止了，要我帮你处理吗？`);
+        }
+      } else if (diff <= 24 * 3600000) {
+        tips.push(`《${title}》${day} ${time} 截止，要我帮你处理吗？`);
+      } else if (diff <= 48 * 3600000) {
+        tips.push(`《${title}》${day} ${time} 就要截止了，需要我提醒你吗？`);
+      }
+    }
+
+    if (pendingCount > 0) {
+      tips.push(`你还有 ${pendingCount} 项待办没完成，要我帮你梳理一下吗？`);
+    }
+  } else {
+    tips.push('需要我帮你看看今天的待办吗？');
+  }
+
+  if (unreadTotal > 0) {
+    tips.push(`有 ${unreadTotal} 条新消息还没看，要我帮你划重点吗？`);
+  }
+
+  if (attendanceState === 'ongoing') {
+    tips.push('现在有一场签到进行中，要我带你去看看吗？');
+  } else if (attendanceState === 'upcoming') {
+    tips.push('接下来有签到安排，需要我提醒你吗？');
+  }
+
+  if (tips.length === 0) {
+    tips.push('今天暂无待办，需要我帮你写通知吗？');
+  }
+  if (tips.length < 2) {
+    tips.push('查作业、找通知、写班级文案，都可以直接问我');
+  }
+
+  return tips;
+}
+
 /** 实时倒计时文本，归零时通知外部刷新 */
 function AttendanceCountdown({
   endTime,
@@ -257,10 +337,14 @@ function AttendanceCountdown({
 }
 
 export default function StudentHome() {
-  useStatusBarStyle(false); // 首页浅色背景 → 系统状态栏深色(黑)图标
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useCurrentUser();
   const unread = useUnreadCount(user?.classId);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const heroRef = useRef<HTMLDivElement>(null);
+  // 顶部蓝色 Hero 位于状态栏下方时用白色图标，滚出状态栏后切回深色图标
+  useTopAreaStatusBar(scrollerRef, heroRef);
   const [pendingCount, setPendingCount] = useState(0);
   const [completionRate, setCompletionRate] = useState(0);
   const [taskStatsState, setTaskStatsState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -478,7 +562,7 @@ export default function StudentHome() {
     let cancelled = false;
     api
       .get<ApiResponse<{ list: MessageItem[] }>>(`/classes/${classId}/messages`, {
-        params: { pageSize: 3 },
+        params: { pageSize: 3, excludeScheduled: 1 },
         timeout: HOME_TIMEOUT_MS,
       })
       .then((res) => {
@@ -569,10 +653,21 @@ export default function StudentHome() {
   const hasTodo = Boolean(todoAttendance) || timelineTasks.length > 0;
   const ringCircumference = 2 * Math.PI * 24;
   const ringRate = taskStatsState === 'ready' ? completionRate : 0;
+  const aiFloatTipMessages = useMemo(
+    () =>
+      buildAiFloatTipMessages({
+        pendingTasks,
+        pendingCount,
+        unreadTotal: unread.total,
+        taskStatsState,
+        attendanceState: attendanceCard?.state ?? null,
+      }),
+    [pendingTasks, pendingCount, unread.total, taskStatsState, attendanceCard?.state]
+  );
 
   return (
     <>
-      <PhoneFrame className="bg-[#F5F6F8]">
+      <PhoneFrame className="bg-[#F5F6F8]" scrollerRef={scrollerRef}>
       <div className="flex w-full flex-col items-center">
         {/* Status Bar（真机 App 不渲染，由系统真实状态栏展示） */}
         {!isNative && (
@@ -608,6 +703,7 @@ export default function StudentHome() {
 
         {/* Hero */}
         <div
+          ref={heroRef}
           data-pencil-name="Hero"
           className="relative box-border w-full overflow-hidden rounded-b-[28px] bg-[linear-gradient(152deg,#3D93FF_0%,#0B66FF_52%,#0043BC_100%)] px-[18px]"
           style={{
@@ -617,6 +713,8 @@ export default function StudentHome() {
             paddingBottom: '48px',
           }}
         >
+          {/* 顶部压暗层：提升系统状态栏白色图标在亮蓝渐变上的可读性 */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[calc(var(--safe-top,0px)+32px)] bg-gradient-to-b from-[rgba(0,24,72,0.22)] to-transparent" />
           <div className="pointer-events-none absolute -right-10 -top-14 h-40 w-40 rounded-full bg-white/[0.12]" />
           <div className="pointer-events-none absolute -bottom-16 left-6 h-36 w-36 rounded-full bg-white/[0.08]" />
 
@@ -721,7 +819,7 @@ export default function StudentHome() {
               <div className="text-[16px] text-[#4B5563] font-body font-medium">暂无加入班级</div>
               <button
                 className="px-6 py-2.5 bg-[#0062FF] text-white rounded-lg text-[14px] font-body font-semibold active:scale-95 transition-transform shadow-lift"
-                onClick={() => navigate('/join-class')}
+                onClick={() => navigate('/join-class', { state: { from: location.pathname } })}
               >
                 去加入/创建班级
               </button>
@@ -1099,6 +1197,11 @@ export default function StudentHome() {
         </div>
       </div>
       </PhoneFrame>
+
+      <AiFloatAssistant
+        tipMessages={aiFloatTipMessages}
+        showBadge={(taskStatsState === 'ready' && pendingCount > 0) || unread.total > 0}
+      />
 
       <FeatureDrawer
         open={drawerOpen}
