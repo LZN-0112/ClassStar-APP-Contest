@@ -6,8 +6,8 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '@/common/database/prisma.service';
 import { MinioService } from '@/common/storage/minio.service';
-import { PRIVATE_MESSAGE_TYPES } from '../messages/messages.service';
 import { UpdateSettingsDto, UpdateProfileDto } from './dto/settings.dto';
+import { isLegacyBase64Image, safeMediaUrl } from '@/common/utils/media-url.util';
 import { v4 as uuidv4 } from 'uuid';
 
 @Injectable()
@@ -123,8 +123,8 @@ export class SettingsService {
       id: user.id,
       name: user.name,
       phone: this.maskPhone(user.phone),
-      avatar: user.avatar,
-      backgroundImage: user.background_image,
+      avatar: safeMediaUrl(user.avatar),
+      backgroundImage: safeMediaUrl(user.background_image),
       bio: user.bio,
       studentId: user.student_id,
       createdAt: user.created_at,
@@ -137,9 +137,15 @@ export class SettingsService {
       data.name = dto.name;
     }
     if (dto.avatar !== undefined) {
+      if (isLegacyBase64Image(dto.avatar)) {
+        throw new BadRequestException('头像请通过上传接口修改');
+      }
       data.avatar = dto.avatar;
     }
     if (dto.backgroundImage !== undefined) {
+      if (isLegacyBase64Image(dto.backgroundImage)) {
+        throw new BadRequestException('背景图请通过上传接口修改');
+      }
       data.background_image = dto.backgroundImage;
     }
     if (dto.bio !== undefined) {
@@ -229,8 +235,8 @@ export class SettingsService {
         id: user.id,
         name: user.name,
         phone: this.maskPhone(user.phone),
-        avatar: user.avatar,
-        backgroundImage: user.background_image,
+        avatar: safeMediaUrl(user.avatar),
+        backgroundImage: safeMediaUrl(user.background_image),
         bio: user.bio,
         studentId: user.student_id,
         createdAt: user.created_at,
@@ -301,8 +307,8 @@ export class SettingsService {
 
     const scopedClassId = membership.class_id;
 
-    // 并行查询当前组织下的各类最近活动
-    const [attendances, homeworks, activities, messages] = await Promise.all([
+    // 并行查询当前组织下我自己的最近参与记录（不含班级公告，避免与消息中心内容重复）
+    const [attendances, homeworks, activities] = await Promise.all([
       // 最近考勤记录
       this.prisma.attendance_records.findMany({
         where: {
@@ -338,17 +344,6 @@ export class SettingsService {
         include: {
           activities: { select: { title: true, event_date: true } },
         },
-      }),
-      // 最近收到的通知：只取班级公告类，个人提醒（截止提醒、催交等）不属于班级动态，
-      // 也避免把只该本人看到的私密消息暴露给其他成员
-      this.prisma.messages.findMany({
-        where: {
-          class_id: scopedClassId,
-          type: { notIn: PRIVATE_MESSAGE_TYPES },
-        },
-        take: 3,
-        orderBy: { created_at: 'desc' },
-        select: { id: true, title: true, type: true, created_at: true },
       }),
     ]);
 
@@ -388,16 +383,6 @@ export class SettingsService {
         title: `报名活动：${a.activities.title}`,
         time: this.formatRelativeTime(a.registered_at),
         createdAt: a.registered_at.toISOString(),
-      });
-    });
-
-    messages.forEach((m) => {
-      list.push({
-        id: m.id,
-        type: 'message',
-        title: `班级通知：${m.title}`,
-        time: this.formatRelativeTime(m.created_at),
-        createdAt: m.created_at.toISOString(),
       });
     });
 

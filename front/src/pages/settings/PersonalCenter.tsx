@@ -3,8 +3,8 @@ import StatusBar from '@/components/layout/StatusBar';
 import BottomSheet from '@/components/ui/BottomSheet';
 import ProfileEditSheet from '@/components/profile/ProfileEditSheet';
 import { isNative } from '@/lib/capacitor';
-import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
-import { useCurrentUser, setCurrentOrg, getCurrentOrgId, type MyOrgItem } from '@/hooks/useCurrentUser';
+import { useTopAreaStatusBar } from '@/hooks/useStatusBarStyle';
+import { useCurrentUser, setCurrentOrg, getCurrentOrgId, updateCachedCurrentUser, type MyOrgItem } from '@/hooks/useCurrentUser';
 import { getOrgTypeMeta } from '@/utils/org';
 import {
   Archive,
@@ -21,7 +21,6 @@ import {
   Headphones,
   Library,
   LogOut,
-  Megaphone,
   Pencil,
   Settings,
   ShieldCheck,
@@ -31,7 +30,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { ChangeEvent, ReactNode, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { api, resolveFileUrl } from '@/lib/api';
 import { compressImage } from '@/lib/image';
@@ -160,7 +159,7 @@ const SERVICE_ITEMS = [
   { label: '班级档案', path: '/class-archive', icon: <Archive className="h-[22px] w-[22px]" strokeWidth={2} />, color: '#059669' },
 ];
 
-/* ─── 最近动态项 ─── */
+/* ─── 我的足迹项（个人参与记录：考勤/作业/活动） ─── */
 interface ActivityItem {
   id?: string;
   type: string;
@@ -172,18 +171,16 @@ const FEED_META: Record<string, { icon: ReactNode; color: string; bg: string; la
   attendance: { icon: <Clock className="h-[18px] w-[18px]" strokeWidth={2} />, color: '#2563EB', bg: '#EFF6FF', label: '考勤' },
   homework: { icon: <Edit3 className="h-[18px] w-[18px]" strokeWidth={2} />, color: '#F97316', bg: '#FFF7ED', label: '作业' },
   activity: { icon: <Flag className="h-[18px] w-[18px]" strokeWidth={2} />, color: '#EF4444', bg: '#FEF2F2', label: '活动' },
-  message: { icon: <Megaphone className="h-[18px] w-[18px]" strokeWidth={2} />, color: '#EC4899', bg: '#FDF2F8', label: '通知' },
 };
 
 const FEED_ROUTE: Record<string, string> = {
   attendance: '/my-attendance',
   homework: '/my-homework',
   activity: '/my-registration',
-  message: '/messages',
 };
 
 function ActivityRow({ item, onClick }: { item: ActivityItem; onClick?: () => void }) {
-  const meta = FEED_META[item.type] || FEED_META.message;
+  const meta = FEED_META[item.type] || FEED_META.attendance;
   return (
     <button
       type="button"
@@ -211,9 +208,11 @@ function ActivityRow({ item, onClick }: { item: ActivityItem; onClick?: () => vo
 }
 
 export default function PersonalCenter() {
-  useStatusBarStyle(true); // 深色渐变头部 → 白色状态栏图标
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useCurrentUser();
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const [navigating, setNavigating] = useState<string | null>(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -232,7 +231,7 @@ export default function PersonalCenter() {
   // 待办统计
   const [todo, setTodo] = useState({ total: 0, homework: 0, attendance: 0, activity: 0, message: 0 });
 
-  // 最近动态
+  // 我的足迹（个人参与记录）
   const [recentActivities, setRecentActivities] = useState<ActivityItem[]>([]);
   const [showAllFeed, setShowAllFeed] = useState(false);
 
@@ -244,6 +243,9 @@ export default function PersonalCenter() {
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const [avatarOverride, setAvatarOverride] = useState<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
+
+  // 顶部背景图位于状态栏下方时用白色图标，向上滚动露出浅色内容区后切回深色图标
+  useTopAreaStatusBar(scrollerRef, headerRef, isExpanded);
 
   const loadMyOrgs = () => {
     setOrgLoading(true);
@@ -284,7 +286,7 @@ export default function PersonalCenter() {
           setTimeout(() => navigate('/home'), 300);
         } else {
           localStorage.removeItem('currentOrgId');
-          navigate('/join-class');
+          navigate('/join-class', { state: { from: location.pathname } });
         }
       } else {
         loadMyOrgs();
@@ -346,7 +348,7 @@ export default function PersonalCenter() {
       .catch(() => setTodo({ total: 0, homework: 0, attendance: 0, activity: 0, message: 0 }));
   }, [user?.classId]);
 
-  // 加载最近动态（按当前组织）
+  // 加载我的足迹（按当前组织）
   useEffect(() => {
     const orgId = getCurrentOrgId() || user?.classId;
     if (!orgId) return;
@@ -432,7 +434,7 @@ export default function PersonalCenter() {
     }
     setAvatarUploading(true);
     try {
-      const blob = await compressImage(file, { maxWidth: 512, maxHeight: 512, square: true });
+      const blob = await compressImage(file, { maxWidth: 256, maxHeight: 256, square: true, quality: 0.8 });
       const formData = new FormData();
       formData.append('file', new File([blob], 'avatar.jpg', { type: 'image/jpeg' }));
       const res = await api.post('/settings/profile/avatar', formData, {
@@ -441,16 +443,7 @@ export default function PersonalCenter() {
       const url = res.data?.data?.avatar || res.data?.avatar || '';
       if (url) {
         setAvatarOverride(url);
-        const cached = localStorage.getItem('currentUser');
-        if (cached) {
-          try {
-            const next = JSON.parse(cached);
-            next.avatar = url;
-            localStorage.setItem('currentUser', JSON.stringify(next));
-          } catch {
-            // 缓存损坏时忽略，下次进入会重新拉取
-          }
-        }
+        updateCachedCurrentUser({ avatar: url });
       }
       toast.success('头像修改成功');
     } catch (error) {
@@ -501,10 +494,11 @@ export default function PersonalCenter() {
   };
 
   return (
-    <PhoneFrame>
+    <PhoneFrame scrollerRef={scrollerRef}>
       <div className="flex min-h-full w-full flex-col bg-white">
         {/* 顶部背景图区域 - 可展开 */}
         <div
+          ref={headerRef}
           data-pencil-name="Header"
           className={`relative flex w-full shrink-0 flex-col bg-gradient-a transition-all duration-500 ease-in-out ${expandedHeight}`}
           style={displayBackgroundImage ? { backgroundImage: `url(${displayBackgroundImage})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}}
@@ -514,6 +508,8 @@ export default function PersonalCenter() {
           }}
         >
           <StatusBar light />
+          {/* 顶部压暗层：提升系统状态栏白色图标在背景图上的可读性（不拦截点击） */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[calc(var(--safe-top,0px)+44px)] bg-gradient-to-b from-black/25 to-transparent" />
           <div className="relative flex flex-1 flex-col px-5" style={{ paddingTop: isNative ? 'calc(var(--safe-top, env(safe-area-inset-top, 0px)) + 12px)' : '0px' }}>
             {/* 顶部按钮区 */}
             <div className="flex items-center justify-end">
@@ -828,10 +824,10 @@ export default function PersonalCenter() {
             <ChevronRight className="h-4 w-4 shrink-0 text-[#93B4E8]" strokeWidth={2} />
           </button>
 
-          {/* 5 最近动态：2 条 + 全部 */}
+          {/* 5 我的足迹：2 条 + 全部 */}
           <div className="box-border flex w-full flex-col rounded-xl bg-white px-4 py-3 shadow-soft">
             <div className="flex items-center justify-between">
-              <span className="text-[13px] font-bold text-[#1F2937]">最近动态</span>
+              <span className="text-[13px] font-bold text-[#1F2937]">我的足迹</span>
               {recentActivities.length > 2 ? (
                 <button
                   type="button"
@@ -844,14 +840,18 @@ export default function PersonalCenter() {
               ) : null}
             </div>
             {recentActivities.length === 0 ? (
-              <div className="py-5 text-center text-[12px] text-[#9CA3AF]">暂无动态</div>
+              <div className="py-5 text-center text-[11.5px] leading-relaxed text-[#9CA3AF]">
+                还没有参与记录
+                <br />
+                完成签到、交作业或报名活动后会出现在这里
+              </div>
             ) : (
               <div className="divide-y divide-[#F3F4F6]">
                 {(showAllFeed ? recentActivities : recentActivities.slice(0, 2)).map((item, idx) => (
                   <ActivityRow
                     key={item.id || idx}
                     item={item}
-                    onClick={() => navigate(FEED_ROUTE[item.type] || '/messages')}
+                    onClick={() => navigate(FEED_ROUTE[item.type] || '/my-attendance')}
                   />
                 ))}
               </div>

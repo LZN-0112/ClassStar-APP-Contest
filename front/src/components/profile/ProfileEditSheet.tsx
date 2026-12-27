@@ -98,8 +98,8 @@ export default function ProfileEditSheet({ open, onClose }: ProfileEditSheetProp
       const blob = await compressImage(
         file,
         field === 'avatar'
-          ? { maxWidth: 512, maxHeight: 512, square: true }
-          : { maxWidth: 1080, maxHeight: 1920 },
+          ? { maxWidth: 256, maxHeight: 256, square: true, quality: 0.8 }
+          : { maxWidth: 1080, maxHeight: 1920, quality: 0.78 },
       );
       const formData = new FormData();
       formData.append('file', new File([blob], `${field}.jpg`, { type: 'image/jpeg' }));

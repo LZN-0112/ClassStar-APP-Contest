@@ -81,7 +81,7 @@ export class SettingsController {
   }
 
   @Get('recent-activities')
-  @ApiOperation({ summary: '获取当前用户最近动态' })
+  @ApiOperation({ summary: '获取当前用户最近足迹（考勤、作业、活动参与记录）' })
   getRecentActivities(
     @CurrentUser('userId') userId: string,
     @Query('classId') classId?: string,
