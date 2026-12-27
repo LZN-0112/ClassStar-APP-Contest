@@ -93,6 +93,29 @@ export class RedisService implements OnModuleDestroy {
     this.memoryCache.delete(key);
   }
 
+  /** 按前缀批量失效缓存（同时清理内存回退缓存与 Redis），用于数据变更后的关联缓存失效 */
+  async delByPrefix(prefix: string): Promise<void> {
+    for (const key of Array.from(this.memoryCache.keys())) {
+      if (key.startsWith(prefix)) {
+        this.memoryCache.delete(key);
+      }
+    }
+    if (this.isAvailable()) {
+      try {
+        let cursor = '0';
+        do {
+          const [next, keys] = await this.redis.scan(cursor, 'MATCH', `${prefix}*`, 'COUNT', 200);
+          cursor = next;
+          if (keys.length) {
+            await this.redis.del(...keys);
+          }
+        } while (cursor !== '0');
+      } catch {
+        // ignore redis failure, memory cache already cleared
+      }
+    }
+  }
+
   async exists(key: string): Promise<number> {
     if (this.isAvailable()) {
       try {

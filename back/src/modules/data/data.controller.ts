@@ -3,7 +3,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { DataService } from './data.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import { DashboardQueryDto, SemesterReportQueryDto } from './dto/data.dto';
+import { DashboardInsightQueryDto, DashboardQueryDto, SemesterReportQueryDto } from './dto/data.dto';
 
 @ApiTags('班级数据看板')
 @UseGuards(JwtAuthGuard)
@@ -19,6 +19,20 @@ export class DataController {
     @CurrentUser('userId') userId: string,
   ) {
     return this.dataService.getDashboard(query.classId, userId, query.range);
+  }
+
+  @Get('dashboard/insight')
+  @ApiOperation({ summary: '数据看板 AI 解读（只读，仅基于看板聚合数据）' })
+  async getDashboardInsight(
+    @Query() query: DashboardInsightQueryDto,
+    @CurrentUser('userId') userId: string,
+  ) {
+    return this.dataService.getDashboardInsight(
+      query.classId,
+      userId,
+      query.range,
+      query.view ?? 'class',
+    );
   }
 
   @Get('semester-report')

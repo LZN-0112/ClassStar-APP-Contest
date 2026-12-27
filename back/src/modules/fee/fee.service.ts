@@ -1018,6 +1018,10 @@ export class FeeService {
     const now = new Date();
     const cacheKey = this.getStatCacheKey(classId, feeType, now.getFullYear(), now.getMonth() + 1);
     await this.redisService.del(cacheKey);
+    // 记账变动后同步失效该班级的数据看板 / 学期报表 / 智能洞察缓存，保证统计口径实时一致
+    await this.redisService.delByPrefix(`data:semester:${classId}:`);
+    await this.redisService.delByPrefix(`data:dashboard:v4:${classId}:`);
+    await this.redisService.delByPrefix(`data:insight:v1:${classId}:`);
   }
 
   // ========== 审计日志 ==========

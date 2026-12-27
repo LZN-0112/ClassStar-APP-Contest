@@ -4,6 +4,7 @@ import {
   IsOptional,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   Min,
   Max,
@@ -28,6 +29,12 @@ export class DashboardQueryDto extends ClassIdQueryDto {
   @Min(7, { message: '统计周期不能少于 7 天' })
   @Max(30, { message: '统计周期不能超过 30 天' })
   range?: number;
+}
+
+export class DashboardInsightQueryDto extends DashboardQueryDto {
+  @IsOptional()
+  @IsIn(['class', 'mine'], { message: '视角只能是 class 或 mine' })
+  view?: 'class' | 'mine';
 }
 
 export class SemesterReportQueryDto {

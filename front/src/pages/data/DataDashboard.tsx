@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -10,8 +10,10 @@ import {
   CalendarDays,
   ChevronRight,
   CircleHelp,
+  Eye,
   Info,
   ListChecks,
+  MessageCircle,
   RefreshCw,
   School,
   Sparkles,
@@ -29,6 +31,7 @@ import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
 import { api } from '@/lib/api';
 import { isNative } from '@/lib/capacitor';
 import { cn } from '@/lib/utils';
+import { buildDemoDashboard, buildDemoInsights } from './dashboardDemo';
 
 type RangeDays = 7 | 14 | 30;
 type TrendKey = 'attendance' | 'homework' | 'activity' | 'fee';
@@ -117,7 +120,7 @@ interface MyScore {
   counts: MemberCounts | null;
 }
 
-interface DashboardData {
+export interface DashboardData {
   range: number;
   period: { startTime: string; endTime: string };
   isCommittee: boolean;
@@ -238,7 +241,7 @@ const HELP_ROWS: { title: string; desc: string }[] = [
   },
   {
     title: '成员排行',
-    desc: '按个人综合分（100 − 扣分 + 加分）排序；无参与记录的成员保留并标注「暂无数据」。普通成员仅可查看本人数据。',
+    desc: '按个人综合分（100 分基线 − 扣分 + 加分）排序；暂无记录时全员按 100 分并列展示。普通成员仅可查看本人数据。',
   },
 ];
 
@@ -579,10 +582,65 @@ function TrendChart({ labels, series, scaleMax, axisLabels, hasData, emptyText }
   );
 }
 
+type InsightTone = 'good' | 'warn' | 'info';
+type InsightActionKey = 'attendance' | 'homework' | 'activity' | 'fee' | 'ranking' | 'none';
+
 interface Insight {
-  tone: 'good' | 'warn' | 'info';
+  tone: InsightTone;
   title: string;
   desc: string;
+  actionKey?: InsightActionKey;
+}
+
+interface AiInsightResult {
+  mode: 'data' | 'empty';
+  source: 'ai' | 'unavailable' | 'none';
+  insights: { tone: InsightTone; title: string; desc: string; actionKey: InsightActionKey }[];
+}
+
+/** 洞察条目对应的「行动」入口：只按固定白名单映射，避免模型输出任意路径 */
+function insightActionTarget(key: InsightActionKey | undefined, view: 'class' | 'mine') {
+  if (!key || key === 'none') return null;
+  if (view === 'mine') {
+    switch (key) {
+      case 'attendance':
+        return { label: '我的考勤', path: '/my-attendance' };
+      case 'homework':
+        return { label: '我的作业', path: '/my-homework' };
+      case 'activity':
+        return { label: '我的报名', path: '/my-registration' };
+      default:
+        return null;
+    }
+  }
+  switch (key) {
+    case 'attendance':
+      return { label: '查看考勤', path: '/attendance-report' };
+    case 'homework':
+      return { label: '查看作业', path: '/homework-list' };
+    case 'activity':
+      return { label: '查看活动', path: '/activity-list' };
+    case 'fee':
+      return { label: '查看班费', path: '/finance-report' };
+    case 'ranking':
+      return { label: '查看成员', path: '/member-list' };
+    default:
+      return null;
+  }
+}
+
+/** 班级是否本周期完全没有可用数据（签到/作业/活动/班费记录均为空；无记录时各项按 100 基线展示） */
+function isDashboardEmpty(d: DashboardData) {
+  const sample = d.classScore.sample;
+  const fee = d.metrics.fee;
+  return (
+    sample.sessions === 0 &&
+    sample.homeworks === 0 &&
+    sample.activities === 0 &&
+    fee.income === 0 &&
+    fee.expense === 0 &&
+    fee.balance === 0
+  );
 }
 
 const TONE_META: Record<Insight['tone'], { color: string; bg: string; icon: LucideIcon }> = {
@@ -638,27 +696,16 @@ function RankingRow({ item, isMe }: { item: RankingItem; isMe: boolean }) {
               {item.role}
             </span>
           ) : null}
-          {!item.hasData ? (
-            <span className="shrink-0 rounded bg-[#F1F5F9] px-1 py-[1px] font-body text-[9px] text-[#94A3B8]">
-              暂无数据
-            </span>
-          ) : null}
         </div>
         <div className="mt-0.5 flex flex-wrap gap-x-2 font-data text-[9px] text-[#94A3B8]">
-          <span>
-            出勤 {item.attendanceRate === null ? '—' : formatPercent(item.attendanceRate)}
-          </span>
-          <span>
-            作业 {item.homeworkRate === null ? '—' : formatPercent(item.homeworkRate)}
-          </span>
-          <span>
-            活动 {item.activityRate === null ? '—' : formatPercent(item.activityRate)}
-          </span>
+          <span>出勤 {formatPercent(item.attendanceRate ?? 100)}</span>
+          <span>作业 {formatPercent(item.homeworkRate ?? 100)}</span>
+          <span>活动 {formatPercent(item.activityRate ?? 100)}</span>
         </div>
       </div>
       <div className="shrink-0 text-right">
         <div className="font-data text-[16px] font-bold leading-tight text-[#0F172A]">
-          {item.score ?? '--'}
+          {item.score ?? 100}
         </div>
         <div className="font-body text-[9px] text-[#94A3B8]">综合分</div>
       </div>
@@ -668,6 +715,7 @@ function RankingRow({ item, isMe }: { item: RankingItem; isMe: boolean }) {
 
 export default function DataDashboard() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useCurrentUser();
   const classId = user?.classId;
 
@@ -679,6 +727,14 @@ export default function DataDashboard() {
   const [view, setView] = useState<'class' | 'mine'>('class');
   const [helpOpen, setHelpOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
+  /** 近 7 天无记录自动回退到近 30 天后的提示条 */
+  const [autoFallback, setAutoFallback] = useState(false);
+  /** 示例看板模式（本地示例数据，顶部固定标注示例） */
+  const [sampleMode, setSampleMode] = useState(false);
+  const [aiInsight, setAiInsight] = useState<AiInsightResult | null>(null);
+  const [aiInsightLoading, setAiInsightLoading] = useState(false);
+  const autoTriedRef = useRef(false);
+  const fallbackPendingRef = useRef(false);
 
   /** 顶栏图标/文字是否已切到深色（相对浅色顶栏底） */
   const [darkInk, setDarkInk] = useState(false);
@@ -747,6 +803,12 @@ export default function DataDashboard() {
       setLoading(false);
       return;
     }
+    // 示例看板：全部用本地示例数据渲染，不请求后端
+    if (sampleMode) {
+      setData(buildDemoDashboard(range, user?.id || 'demo-me'));
+      setLoading(false);
+      return;
+    }
 
     let cancelled = false;
     setLoading(true);
@@ -755,7 +817,19 @@ export default function DataDashboard() {
       .get('/data/dashboard', { params: { classId, range } })
       .then((res) => {
         if (cancelled) return;
-        setData((res.data?.data || res.data) as DashboardData);
+        const fetched = (res.data?.data || res.data) as DashboardData;
+        // 近 7 天完全没有记录时自动回退到近 30 天，避免第一眼只看到空状态
+        if (range === 7 && isDashboardEmpty(fetched) && !autoTriedRef.current) {
+          autoTriedRef.current = true;
+          fallbackPendingRef.current = true;
+          setRange(30);
+          return;
+        }
+        if (fallbackPendingRef.current && range === 30) {
+          fallbackPendingRef.current = false;
+          if (!isDashboardEmpty(fetched)) setAutoFallback(true);
+        }
+        setData(fetched);
       })
       .catch(() => {
         if (cancelled) return;
@@ -768,7 +842,7 @@ export default function DataDashboard() {
     return () => {
       cancelled = true;
     };
-  }, [classId, range, reloadKey]);
+  }, [classId, range, reloadKey, sampleMode, user?.id]);
 
   const isCommittee = !!data?.isCommittee;
   const activeView: 'class' | 'mine' = isCommittee ? view : 'mine';
@@ -779,7 +853,8 @@ export default function DataDashboard() {
     if (!data) return null;
     if (activeView === 'class') {
       const cs = data.classScore;
-      const score = cs?.score ?? null;
+      // 无记录时按满分基线 100 展示，有扣分项后递减
+      const score = cs?.score ?? 100;
       const sample = cs?.sample;
       const eventCount = sample
         ? sample.sessions + sample.homeworks + sample.activities
@@ -787,28 +862,28 @@ export default function DataDashboard() {
       return {
         score,
         delta: cs?.scoreDelta ?? null,
-        grade: score !== null ? gradeOf(score) : { text: '暂无数据', color: '#94A3B8' },
+        grade: gradeOf(score),
         deductions: cs?.deductions ?? null,
         bonus: null as BonusBlock | null,
         rankText: null as string | null,
         sampleNote:
-          score === null
-            ? '本周期暂无考核记录'
+          eventCount === 0
+            ? '暂无扣分记录，默认按满分 100 展示'
             : eventCount < 3
               ? '考核样本较少，分数仅供参考'
               : null,
       };
     }
     const me = data.myScore;
-    const score = me?.score ?? null;
+    const score = me?.score ?? 100;
     return {
       score,
       delta: me?.scoreDelta ?? null,
-      grade: score !== null ? gradeOf(score) : { text: '暂无数据', color: '#94A3B8' },
+      grade: gradeOf(score),
       deductions: me?.deductions ?? null,
       bonus: me?.bonus ?? null,
       rankText: me ? `班级第 ${me.rank} / ${me.total} 名` : null,
-      sampleNote: me && !me.hasData ? '本周期暂无你的考核记录' : null,
+      sampleNote: me && !me.hasData ? '暂无扣分记录，默认按满分 100 展示' : null,
     };
   }, [data, activeView]);
 
@@ -818,9 +893,47 @@ export default function DataDashboard() {
 
   const rankingPreview = useMemo(() => {
     if (!data) return { items: [] as RankingItem[], me: null as RankingItem | null };
-    // 无参与记录的成员保留展示并标注「暂无数据」
+    // 无记录时全员按 100 分基线并列展示
     return { items: data.memberRanking.items, me: data.memberRanking.me };
   }, [data]);
+
+  // 数据看板 AI 解读：异步请求后端（后端只做解读、数字由后端核对），失败时前端用本地规则兜底
+  useEffect(() => {
+    if (!data || !classId || sampleMode) {
+      setAiInsight(null);
+      setAiInsightLoading(false);
+      return;
+    }
+    const targetView = activeView;
+    const viewEmpty =
+      targetView === 'mine' ? !data.myScore?.hasData : isDashboardEmpty(data);
+    if (viewEmpty) {
+      setAiInsight({ mode: 'empty', source: 'none', insights: [] });
+      setAiInsightLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setAiInsight(null);
+    setAiInsightLoading(true);
+    api
+      .get('/data/dashboard/insight', {
+        params: { classId, range: data.range, view: targetView },
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setAiInsight((res.data?.data || res.data) as AiInsightResult);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setAiInsight({ mode: 'data', source: 'unavailable', insights: [] });
+      })
+      .finally(() => {
+        if (!cancelled) setAiInsightLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [data, classId, range, activeView, sampleMode]);
 
   const insights = useMemo(() => {
     if (!data) return [] as Insight[];
@@ -832,9 +945,22 @@ export default function DataDashboard() {
       if (!me || !me.hasData || !me.counts) {
         return [
           {
+            tone: 'good',
+            title: '综合分满分 100 分',
+            desc: '暂无扣分记录，默认按满分基线展示；出现缺勤、未交作业等情况会自动递减。',
+            actionKey: 'none',
+          },
+          {
             tone: 'info',
-            title: '本周期暂无考核记录',
-            desc: '参与签到、按时提交作业或报名活动后，这里会生成你的表现分析。',
+            title: '出勤基线 100%',
+            desc: '当前暂无签到记录，发布签到后未到或迟到会按规则扣分。',
+            actionKey: 'attendance',
+          },
+          {
+            tone: 'info',
+            title: '作业基线 100%',
+            desc: '当前暂无作业记录，布置作业后未交或迟交会按规则扣分。',
+            actionKey: 'homework',
           },
         ] as Insight[];
       }
@@ -845,12 +971,14 @@ export default function DataDashboard() {
             tone: 'good',
             title: '考勤全勤',
             desc: `${att.expected} 次签到全部到勤，个人加分 +2。`,
+            actionKey: 'attendance',
           });
         } else {
           list.push({
             tone: 'warn',
             title: `考勤扣 ${me.deductions.attendance.points} 分`,
             desc: `缺勤 ${att.absent} 人次、迟到 ${att.late} 人次；已批准请假 ${att.leave} 次不计入。`,
+            actionKey: 'attendance',
           });
         }
       }
@@ -861,18 +989,21 @@ export default function DataDashboard() {
             tone: 'good',
             title: '作业全部按时完成',
             desc: `${hw.expected} 份作业全部按时提交，个人加分 +2。`,
+            actionKey: 'homework',
           });
         } else if (hw.missing === 0) {
           list.push({
             tone: 'warn',
             title: `${hw.late} 份作业迟交`,
-            desc: `迟交每份扣 0.2 分，全部按时提交可加 2 分。`,
+            desc: '迟交每份扣 0.2 分，全部按时提交可加 2 分。',
+            actionKey: 'homework',
           });
         } else {
           list.push({
             tone: 'warn',
             title: `${hw.missing} 份作业未交`,
             desc: '每份未交扣 0.5 分，补交按迟交（-0.2）计，可尽快补交。',
+            actionKey: 'homework',
           });
         }
       }
@@ -883,22 +1014,17 @@ export default function DataDashboard() {
           tone: remaining === 0 ? 'good' : 'warn',
           title: remaining === 0 ? '强制活动全部参与' : `还有 ${remaining} 场强制活动未参与`,
           desc: `本周期强制活动 ${act.mandatoryExpected} 场，已参与 ${act.mandatoryParticipated} 场，全部参与加 1 分。`,
+          actionKey: 'activity',
         });
       } else if (act.expected > 0) {
         list.push({
           tone: 'info',
           title: `参与 ${act.participated}/${act.expected} 场活动`,
           desc: '本周期暂无强制活动，自愿活动不计入考核扣分。',
+          actionKey: 'activity',
         });
       }
-      if (me.total > 1) {
-        list.push({
-          tone: 'info',
-          title: `当前排名 ${me.rank}/${me.total}`,
-          desc: `班级共 ${me.total} 人，${me.scored} 人本周期有考核数据。`,
-        });
-      }
-      return list.slice(0, 4);
+      return list.slice(0, 3);
     }
 
     const ded = data.classScore?.deductions;
@@ -907,12 +1033,16 @@ export default function DataDashboard() {
         tone: 'warn',
         title: `本周期累计扣 ${ded.total} 分`,
         desc: `考勤 -${ded.attendance.points}（缺勤 ${ded.attendance.absent}、迟到 ${ded.attendance.late}），作业 -${ded.homework.points}（未交 ${ded.homework.notSubmitted}、迟交 ${ded.homework.late}）。`,
+        actionKey: 'attendance',
       });
     }
 
-    const attendanceValues = data.trends.attendance
-      .map((point) => point.value)
-      .filter((value): value is number => value !== null);
+    const attendanceValues =
+      data.metrics.attendance.expected > 0
+        ? data.trends.attendance
+            .map((point) => point.value)
+            .filter((value): value is number => value !== null)
+        : [];
     if (attendanceValues.length > 0) {
       const low = attendanceValues.filter((value) => value < 80);
       if (low.length > 0) {
@@ -920,6 +1050,7 @@ export default function DataDashboard() {
           tone: 'warn',
           title: `${low.length} 天出勤率低于 80%`,
           desc: `最低 ${formatPercent(Math.min(...low))}，建议在班级群提醒按时签到。`,
+          actionKey: 'attendance',
         });
       } else {
         const average =
@@ -928,13 +1059,17 @@ export default function DataDashboard() {
           tone: 'good',
           title: '出勤表现稳定',
           desc: `近 ${data.range} 天平均出勤率 ${formatPercent(average)}。`,
+          actionKey: 'attendance',
         });
       }
     }
 
-    const homeworkValues = data.trends.homework
-      .map((point) => point.value)
-      .filter((value): value is number => value !== null);
+    const homeworkValues =
+      data.metrics.homework.expected > 0
+        ? data.trends.homework
+            .map((point) => point.value)
+            .filter((value): value is number => value !== null)
+        : [];
     if (homeworkValues.length > 0) {
       const low = homeworkValues.filter((value) => value < 80);
       if (low.length > 0) {
@@ -942,12 +1077,14 @@ export default function DataDashboard() {
           tone: 'warn',
           title: `${low.length} 天作业提交率不足`,
           desc: `当前周期提交率 ${formatPercent(data.metrics.homework.rate)}，可提醒未交同学补交。`,
+          actionKey: 'homework',
         });
       } else {
         list.push({
           tone: 'good',
           title: '作业提交情况良好',
           desc: `当前周期提交率 ${formatPercent(data.metrics.homework.rate)}。`,
+          actionKey: 'homework',
         });
       }
     }
@@ -958,12 +1095,14 @@ export default function DataDashboard() {
         tone: 'warn',
         title: '班费已经超支',
         desc: `当前结余 -¥${formatMoney(Math.abs(fee.balance))}，建议暂停非必要支出。`,
+        actionKey: 'fee',
       });
-    } else {
+    } else if (fee.income > 0 || fee.expense > 0 || fee.balance > 0) {
       list.push({
         tone: fee.expense > fee.income ? 'warn' : 'info',
         title: '班费收支',
         desc: `近 ${data.range} 天收入 ¥${formatMoney(fee.income)}，支出 ¥${formatMoney(fee.expense)}，结余 ¥${formatMoney(fee.balance)}。`,
+        actionKey: 'fee',
       });
     }
 
@@ -972,17 +1111,94 @@ export default function DataDashboard() {
         tone: 'info',
         title: `举办 ${data.metrics.activity.totalActivities} 场活动`,
         desc: `平均参与率 ${formatPercent(data.metrics.activity.rate)}，其中强制活动 ${data.metrics.activity.mandatoryTotal} 场。`,
-      });
-    } else {
-      list.push({
-        tone: 'info',
-        title: '暂无活动数据',
-        desc: '发布并组织活动后，这里会展示参与情况。',
+        actionKey: 'activity',
       });
     }
-
-    return list.slice(0, 4);
+    if (list.length === 0) {
+      return [
+        {
+          tone: 'good',
+          title: '综合表现 100 分',
+          desc: '暂无扣分记录，考勤、作业与活动均按满分基线展示。',
+          actionKey: 'none',
+        },
+        {
+          tone: 'info',
+          title: '考勤基线 100%',
+          desc: '有同学未签到或迟到时，出勤率与综合分会自动往下递减。',
+          actionKey: 'attendance',
+        },
+        {
+          tone: 'info',
+          title: '作业基线 100%',
+          desc: '有同学未交或迟交作业时，提交率与综合分会自动往下递减。',
+          actionKey: 'homework',
+        },
+      ] as Insight[];
+    }
+    return list.slice(0, 3);
   }, [data, activeView]);
+
+  const classEmpty = !!data && isDashboardEmpty(data);
+  const viewHasData = !!data && (activeView === 'class' ? !classEmpty : !!data.myScore?.hasData);
+  const aiInsightItems =
+    sampleMode && data
+      ? buildDemoInsights(activeView)
+      : aiInsight?.mode === 'data' && aiInsight.source === 'ai'
+        ? aiInsight.insights
+        : [];
+  const usingAiInsight = aiInsightItems.length > 0;
+  // 数据洞察与 AI 解读合并展示：AI 不可用时回退本地规则洞察（无记录时为满分基线说明）
+  const insightList: Insight[] = usingAiInsight ? aiInsightItems : insights;
+  const insightBadge = sampleMode
+    ? '示例解读'
+    : usingAiInsight
+      ? 'AI 生成'
+      : aiInsightLoading && viewHasData
+        ? 'AI 解读中'
+        : viewHasData
+          ? '本地规则'
+          : '满分基线';
+
+  const handleRangeSelect = (next: RangeDays) => {
+    setAutoFallback(false);
+    setRange(next);
+  };
+  const handleEnterSample = () => {
+    setAutoFallback(false);
+    setSampleMode(true);
+  };
+  const handleExitSample = () => {
+    setSampleMode(false);
+    setData(null);
+    setLoading(true);
+    setReloadKey((key) => key + 1);
+  };
+  const askAi = () => {
+    navigate(`/ai-assistant?q=${encodeURIComponent('班级周报')}`);
+  };
+
+  // 趋势卡无数据时用 AI 引导面板替代空图
+  const trendEmptyGuide =
+    activeView === 'mine'
+      ? '该周期内暂无我的记录，参与签到、作业或活动后，AI 会在这里解读你的表现变化。'
+      : effectiveTrendKey === 'fee'
+        ? '该周期内暂无班费收支记录，记一笔账后，AI 会在这里解读收支变化。'
+        : effectiveTrendKey === 'homework'
+          ? '该周期内暂无作业数据，布置作业后，AI 会在这里解读提交率变化与异常日期。'
+          : effectiveTrendKey === 'activity'
+            ? '该周期内暂无活动数据，组织活动后，AI 会在这里解读参与率变化。'
+            : '该周期内暂无签到数据，发布一次签到后，AI 会在这里解读出勤变化与异常日期。';
+  const trendQuickAction =
+    activeView === 'mine' || !isCommittee
+      ? null
+      : effectiveTrendKey === 'homework'
+        ? { label: '去布置作业', path: '/publish-homework' }
+        : effectiveTrendKey === 'activity'
+          ? { label: '去组织活动', path: '/publish-activity' }
+          : effectiveTrendKey === 'attendance'
+            ? { label: '去发布签到', path: '/publish-attendance' }
+            : { label: '查看班费', path: '/finance-report' };
 
   const trendConfig = useMemo(() => {
     if (!data) return null;
@@ -1222,7 +1438,7 @@ export default function DataDashboard() {
           <div className="font-body text-[12px] text-[#94A3B8]">加入班级后即可查看考勤、作业、活动与班费数据</div>
           <button
             type="button"
-            onClick={() => navigate('/join-class')}
+            onClick={() => navigate('/join-class', { state: { from: location.pathname } })}
             className="mt-1 rounded-lg px-5 py-2.5 font-body text-[13px] font-semibold text-white"
             style={{ backgroundColor: ACCENT }}
           >
@@ -1259,12 +1475,53 @@ export default function DataDashboard() {
         )
       ) : (
         <div className="flex w-full flex-col gap-3">
+          {sampleMode ? (
+            <div className="-mt-8 flex w-full items-center justify-between gap-2 rounded-2xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)]">
+              <div className="flex min-w-0 items-start gap-2">
+                <Eye className="mt-[2px] h-4 w-4 shrink-0 text-[#B45309]" strokeWidth={2} />
+                <div className="min-w-0">
+                  <div className="font-body text-[12px] font-semibold text-[#92400E]">
+                    示例数据 · 非本班真实数据
+                  </div>
+                  <div className="mt-0.5 font-body text-[10px] leading-relaxed text-[#B45309]">
+                    仅用于预览看板与分析效果，正式汇报请以真实班级数据为准
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleExitSample}
+                className="shrink-0 rounded-lg border border-[#FCD34D] bg-white px-2.5 py-1.5 font-body text-[11px] font-medium text-[#92400E] active:opacity-70"
+              >
+                退出示例
+              </button>
+            </div>
+          ) : autoFallback ? (
+            <div className="-mt-8 flex w-full items-center justify-between gap-2 rounded-2xl border border-[#C7D7FF] bg-[#F5F8FF] px-3.5 py-3 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)]">
+              <div className="flex min-w-0 items-center gap-2">
+                <Info className="h-4 w-4 shrink-0 text-[#1565D8]" strokeWidth={2} />
+                <span className="font-body text-[11.5px] leading-relaxed text-[#334155]">
+                  近 7 天暂无记录，已自动切换为近 30 天
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAutoFallback(false)}
+                className="shrink-0 rounded-lg border border-[#C7D7FF] bg-white px-2.5 py-1.5 font-body text-[11px] font-medium text-[#1565D8] active:opacity-70"
+              >
+                知道了
+              </button>
+            </div>
+          ) : null}
           {/* 综合表现 */}
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25 }}
-            className="relative -mt-8 w-full rounded-2xl border border-[#EDF1F7] bg-white p-4 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)]"
+            className={cn(
+              'relative w-full rounded-2xl border border-[#EDF1F7] bg-white p-4 shadow-[0_12px_30px_-18px_rgba(15,23,42,0.45)]',
+              !sampleMode && !autoFallback && '-mt-8',
+            )}
           >
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -1282,7 +1539,7 @@ export default function DataDashboard() {
                 </div>
                 <div className="mt-1 flex items-baseline gap-2">
                   <span className="font-data text-[32px] font-bold leading-none text-[#0F172A]">
-                    {viewScore.score ?? '--'}
+                    {viewScore.score}
                   </span>
                   <span className="font-body text-[12px] text-[#94A3B8]">/ 100</span>
                 </div>
@@ -1318,24 +1575,22 @@ export default function DataDashboard() {
               <div className="relative flex h-[84px] w-[84px] shrink-0 items-center justify-center">
                 <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full">
                   <circle cx="50" cy="50" r="42" fill="none" stroke="#EEF2F8" strokeWidth="8" />
-                  {viewScore.score !== null ? (
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="42"
-                      fill="none"
-                      stroke={viewScore.grade.color}
-                      strokeWidth="8"
-                      strokeLinecap="round"
-                      strokeDasharray={`${Math.min(Math.max(viewScore.score, 0), 100) * 2.639} 263.9`}
-                      transform="rotate(-90 50 50)"
-                      className="transition-all duration-700 ease-out"
-                    />
-                  ) : null}
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="42"
+                    fill="none"
+                    stroke={viewScore.grade.color}
+                    strokeWidth="8"
+                    strokeLinecap="round"
+                    strokeDasharray={`${Math.min(Math.max(viewScore.score, 0), 100) * 2.639} 263.9`}
+                    transform="rotate(-90 50 50)"
+                    className="transition-all duration-700 ease-out"
+                  />
                 </svg>
                 <div className="relative flex flex-col items-center">
                   <span className="font-data text-[18px] font-bold leading-none" style={{ color: viewScore.grade.color }}>
-                    {viewScore.score ?? '--'}
+                    {viewScore.score}
                   </span>
                   <span className="mt-0.5 font-body text-[9px] text-[#94A3B8]">综合分</span>
                 </div>
@@ -1374,7 +1629,7 @@ export default function DataDashboard() {
                   <button
                     key={option.value}
                     type="button"
-                    onClick={() => setRange(option.value)}
+                    onClick={() => handleRangeSelect(option.value)}
                     className={`rounded-lg py-1.5 font-body text-[11px] transition-colors ${
                       active
                         ? 'bg-white font-semibold text-[#0F172A] shadow-[0_1px_4px_rgba(15,23,42,0.08)]'
@@ -1423,17 +1678,14 @@ export default function DataDashboard() {
               <MetricCard
                 icon={CalendarDays}
                 label="考勤签到率"
-                value={
+                value={formatPercent(data.metrics.attendance.rate)}
+                detail={
                   data.metrics.attendance.expected > 0
-                    ? formatPercent(data.metrics.attendance.rate)
-                    : '—'
+                    ? `${data.metrics.attendance.present}/${data.metrics.attendance.expected} 人次 · ${data.metrics.attendance.sessions} 次签到`
+                    : `近 ${data.range} 天暂无签到，按基线 100% 计`
                 }
-                detail={`${data.metrics.attendance.present}/${data.metrics.attendance.expected} 人次 · ${data.metrics.attendance.sessions} 次签到`}
                 progress={data.metrics.attendance.rate}
-                status={rateStatus(
-                  data.metrics.attendance.rate,
-                  data.metrics.attendance.expected > 0,
-                )}
+                status={rateStatus(data.metrics.attendance.rate, true)}
                 delta={
                   data.metrics.attendance.expected > 0
                     ? data.previous.attendanceRate === null
@@ -1447,17 +1699,14 @@ export default function DataDashboard() {
               <MetricCard
                 icon={BookOpen}
                 label="作业提交率"
-                value={
+                value={formatPercent(data.metrics.homework.rate)}
+                detail={
                   data.metrics.homework.expected > 0
-                    ? formatPercent(data.metrics.homework.rate)
-                    : '—'
+                    ? `${data.metrics.homework.submitted}/${data.metrics.homework.expected} 份 · ${data.metrics.homework.totalHomeworks} 次作业`
+                    : `近 ${data.range} 天暂无作业，按基线 100% 计`
                 }
-                detail={`${data.metrics.homework.submitted}/${data.metrics.homework.expected} 份 · ${data.metrics.homework.totalHomeworks} 次作业`}
                 progress={data.metrics.homework.rate}
-                status={rateStatus(
-                  data.metrics.homework.rate,
-                  data.metrics.homework.expected > 0,
-                )}
+                status={rateStatus(data.metrics.homework.rate, true)}
                 delta={
                   data.metrics.homework.expected > 0
                     ? data.previous.homeworkSubmitRate === null
@@ -1471,17 +1720,14 @@ export default function DataDashboard() {
               <MetricCard
                 icon={Users}
                 label="活动参与率"
-                value={
+                value={formatPercent(data.metrics.activity.rate)}
+                detail={
                   data.metrics.activity.expected > 0
-                    ? formatPercent(data.metrics.activity.rate)
-                    : '—'
+                    ? `${data.metrics.activity.participated}/${data.metrics.activity.expected} 人次 · ${data.metrics.activity.totalActivities} 场活动`
+                    : `近 ${data.range} 天暂无活动，按基线 100% 计`
                 }
-                detail={`${data.metrics.activity.participated}/${data.metrics.activity.expected} 人次 · ${data.metrics.activity.totalActivities} 场活动`}
                 progress={data.metrics.activity.rate}
-                status={rateStatus(
-                  data.metrics.activity.rate,
-                  data.metrics.activity.expected > 0,
-                )}
+                status={rateStatus(data.metrics.activity.rate, true)}
                 delta={
                   data.metrics.activity.expected > 0
                     ? data.previous.activityParticipationRate === null
@@ -1496,13 +1742,23 @@ export default function DataDashboard() {
                 icon={Wallet}
                 label="班费结余"
                 value={`¥${formatMoney(data.metrics.fee.balance)}`}
-                detail={`近 ${data.range} 天收 ¥${formatMoney(data.metrics.fee.income)} · 支 ¥${formatMoney(data.metrics.fee.expense)}`}
+                detail={
+                  data.metrics.fee.income > 0 ||
+                  data.metrics.fee.expense > 0 ||
+                  data.metrics.fee.balance !== 0
+                    ? `近 ${data.range} 天收 ¥${formatMoney(data.metrics.fee.income)} · 支 ¥${formatMoney(data.metrics.fee.expense)}`
+                    : `近 ${data.range} 天暂无收支记录`
+                }
                 status={
-                  data.metrics.fee.balance < 0
-                    ? { text: '已超支', color: '#DC2626', bg: '#FEE2E2' }
-                    : data.metrics.fee.balance < 100
-                      ? { text: '偏低', color: '#B45309', bg: '#FEF3C7' }
-                      : { text: '正常', color: '#16A34A', bg: '#DCFCE7' }
+                  data.metrics.fee.income === 0 &&
+                  data.metrics.fee.expense === 0 &&
+                  data.metrics.fee.balance === 0
+                    ? { text: '暂无数据', color: '#64748B', bg: '#F1F5F9' }
+                    : data.metrics.fee.balance < 0
+                      ? { text: '已超支', color: '#DC2626', bg: '#FEE2E2' }
+                      : data.metrics.fee.balance < 100
+                        ? { text: '偏低', color: '#B45309', bg: '#FEF3C7' }
+                        : { text: '正常', color: '#16A34A', bg: '#DCFCE7' }
                 }
                 accent="#2F9E86"
                 onOpen={() => navigate('/finance-report')}
@@ -1513,16 +1769,19 @@ export default function DataDashboard() {
               <MetricCard
                 icon={CalendarDays}
                 label="我的出勤率"
-                value={myRates?.attendance == null ? '—' : formatPercent(myRates.attendance)}
+                value={formatPercent(myRates?.attendance ?? 100)}
                 detail={
                   myCounts && myCounts.attendance.expected > 0
-                    ? `${myCounts.attendance.present}/${myCounts.attendance.expected} 人次 · 班级 ${formatPercent(classRates?.attendance ?? 0)}`
-                    : '本周期暂无签到记录'
+                    ? `${myCounts.attendance.present}/${myCounts.attendance.expected} 人次 · 班级 ${formatPercent(classRates?.attendance ?? 100)}`
+                    : '暂无签到，按基线 100% 计'
                 }
-                progress={myRates?.attendance ?? undefined}
-                status={rateStatus(myRates?.attendance ?? 0, myRates?.attendance != null)}
+                progress={myRates?.attendance ?? 100}
+                status={rateStatus(myRates?.attendance ?? 100, true)}
                 delta={
-                  myRates?.attendance != null && classRates
+                  myCounts &&
+                  myCounts.attendance.expected > 0 &&
+                  myRates?.attendance != null &&
+                  classRates
                     ? Math.round((myRates.attendance - classRates.attendance) * 10) / 10
                     : null
                 }
@@ -1533,16 +1792,19 @@ export default function DataDashboard() {
               <MetricCard
                 icon={BookOpen}
                 label="我的作业"
-                value={myRates?.homework == null ? '—' : formatPercent(myRates.homework)}
+                value={formatPercent(myRates?.homework ?? 100)}
                 detail={
                   myCounts && myCounts.homework.expected > 0
                     ? `${myCounts.homework.expected - myCounts.homework.missing}/${myCounts.homework.expected} 份 · 缺交 ${myCounts.homework.missing} 份`
-                    : '本周期暂无作业记录'
+                    : '暂无作业，按基线 100% 计'
                 }
-                progress={myRates?.homework ?? undefined}
-                status={rateStatus(myRates?.homework ?? 0, myRates?.homework != null)}
+                progress={myRates?.homework ?? 100}
+                status={rateStatus(myRates?.homework ?? 100, true)}
                 delta={
-                  myRates?.homework != null && classRates
+                  myCounts &&
+                  myCounts.homework.expected > 0 &&
+                  myRates?.homework != null &&
+                  classRates
                     ? Math.round((myRates.homework - classRates.homework) * 10) / 10
                     : null
                 }
@@ -1553,18 +1815,21 @@ export default function DataDashboard() {
               <MetricCard
                 icon={Users}
                 label="我的活动参与"
-                value={myRates?.activity == null ? '—' : formatPercent(myRates.activity)}
+                value={formatPercent(myRates?.activity ?? 100)}
                 detail={
                   myCounts && myCounts.activity.mandatoryExpected > 0
                     ? `${myCounts.activity.participated}/${myCounts.activity.expected} 人次 · 强制 ${myCounts.activity.mandatoryParticipated}/${myCounts.activity.mandatoryExpected}`
                     : myCounts && myCounts.activity.expected > 0
                       ? `${myCounts.activity.participated}/${myCounts.activity.expected} 人次 · 无强制活动`
-                      : '本周期暂无活动记录'
+                      : '暂无活动，按基线 100% 计'
                 }
-                progress={myRates?.activity ?? undefined}
-                status={rateStatus(myRates?.activity ?? 0, myRates?.activity != null)}
+                progress={myRates?.activity ?? 100}
+                status={rateStatus(myRates?.activity ?? 100, true)}
                 delta={
-                  myRates?.activity != null && classRates
+                  myCounts &&
+                  myCounts.activity.expected > 0 &&
+                  myRates?.activity != null &&
+                  classRates
                     ? Math.round((myRates.activity - classRates.activity) * 10) / 10
                     : null
                 }
@@ -1575,20 +1840,17 @@ export default function DataDashboard() {
               <MetricCard
                 icon={Trophy}
                 label="班级排名"
-                value={
-                  data.myScore && data.myScore.hasData ? `第 ${data.myScore.rank} 名` : '--'
-                }
+                value={data.myScore ? `第 ${data.myScore.rank} 名` : '第 1 名'}
                 detail={
                   data.myScore
-                    ? `共 ${data.myScore.total} 人 · ${data.myScore.scored} 人有考核数据`
-                    : '本周期暂无排名'
+                    ? `共 ${data.myScore.total} 人 · 我的综合分 ${data.myScore.score ?? 100} 分`
+                    : '按综合分排序'
                 }
                 status={
-                  !data.myScore || !data.myScore.hasData
-                    ? { text: '暂无数据', color: '#64748B', bg: '#F1F5F9' }
-                    : data.myScore.rank <= Math.max(1, Math.ceil(data.myScore.total * 0.3))
-                      ? { text: '名列前茅', color: '#B45309', bg: '#FEF3C7' }
-                      : { text: '继续加油', color: '#1565D8', bg: '#E8F0FF' }
+                  (data.myScore?.rank ?? 1) <=
+                  Math.max(1, Math.ceil((data.myScore?.total ?? 1) * 0.3))
+                    ? { text: '名列前茅', color: '#B45309', bg: '#FEF3C7' }
+                    : { text: '继续加油', color: '#1565D8', bg: '#E8F0FF' }
                 }
                 hint="按综合分排序"
                 accent="#F59E0B"
@@ -1606,6 +1868,16 @@ export default function DataDashboard() {
                   点击图表可查看每日数据
                 </div>
               </div>
+              {activeView === 'class' && classEmpty ? (
+                <button
+                  type="button"
+                  onClick={handleEnterSample}
+                  className="flex items-center gap-1 rounded-lg border border-dashed border-[#C7D7FF] bg-[#F5F8FF] px-2 py-1 font-body text-[10px] font-medium text-[#1565D8] active:opacity-70"
+                >
+                  <Eye className="h-3 w-3" strokeWidth={2} />
+                  预览示例看板
+                </button>
+              ) : null}
             </div>
 
             <div
@@ -1634,30 +1906,78 @@ export default function DataDashboard() {
               )}
             </div>
 
-            <div className="mt-3" key={`${effectiveTrendKey}-${range}-${activeView}`}>
-              <TrendChart
-                labels={trendConfig.labels}
-                series={trendConfig.series}
-                scaleMax={trendConfig.scaleMax}
-                axisLabels={trendConfig.axisLabels}
-                hasData={trendConfig.hasData}
-                emptyText={trendConfig.emptyText}
-              />
-            </div>
-
-            <div className="mt-3 flex items-center justify-between border-t border-[#F1F5F9] pt-2.5">
-              <span className="font-body text-[10px] text-[#64748B]">{trendConfig.summary}</span>
-              {trendConfig.series.length > 1 ? (
-                <div className="flex items-center gap-2">
-                  {trendConfig.series.map((item) => (
-                    <span key={item.name} className="flex items-center gap-1 font-body text-[9px] text-[#64748B]">
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: item.color }} />
-                      {item.name}
-                    </span>
-                  ))}
+            {trendConfig.hasData ? (
+              <>
+                <div className="mt-3" key={`${effectiveTrendKey}-${range}-${activeView}`}>
+                  <TrendChart
+                    labels={trendConfig.labels}
+                    series={trendConfig.series}
+                    scaleMax={trendConfig.scaleMax}
+                    axisLabels={trendConfig.axisLabels}
+                    hasData={trendConfig.hasData}
+                    emptyText={trendConfig.emptyText}
+                  />
                 </div>
-              ) : null}
-            </div>
+
+                <div className="mt-3 flex items-center justify-between border-t border-[#F1F5F9] pt-2.5">
+                  <span className="font-body text-[10px] text-[#64748B]">{trendConfig.summary}</span>
+                  {trendConfig.series.length > 1 ? (
+                    <div className="flex items-center gap-2">
+                      {trendConfig.series.map((item) => (
+                        <span key={item.name} className="flex items-center gap-1 font-body text-[9px] text-[#64748B]">
+                          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: item.color }} />
+                          {item.name}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              </>
+            ) : (
+              /* 该指标无数据：用 AI 引导面板替代空图，避免第一眼全是空盒子 */
+              <div className="mt-3 rounded-xl bg-gradient-to-br from-[#EEF4FF] via-[#F7FAFF] to-[#EEF8F4] p-3.5">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white shadow-[0_2px_8px_-2px_rgba(15,23,42,0.15)]">
+                    <Sparkles className="h-4 w-4" style={{ color: ACCENT }} strokeWidth={2} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-body text-[12px] font-semibold text-[#0F172A]">AI 趋势解读</div>
+                    <div className="mt-1 font-body text-[11px] leading-relaxed text-[#475569]">
+                      {trendEmptyGuide}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {trendQuickAction ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate(trendQuickAction.path)}
+                      className="rounded-lg px-2.5 py-1.5 font-body text-[11px] font-semibold text-white active:opacity-80"
+                      style={{ backgroundColor: ACCENT }}
+                    >
+                      {trendQuickAction.label}
+                    </button>
+                  ) : null}
+                  {activeView === 'class' && classEmpty ? (
+                    <button
+                      type="button"
+                      onClick={handleEnterSample}
+                      className="rounded-lg border border-[#C7D7FF] bg-white px-2.5 py-1.5 font-body text-[11px] font-medium text-[#1565D8] active:opacity-70"
+                    >
+                      预览示例看板
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={askAi}
+                    className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 font-body text-[11px] font-medium text-[#334155] active:opacity-70"
+                  >
+                    <MessageCircle className="h-3 w-3" strokeWidth={2} />
+                    问 AI
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 成员排行：仅班委可查看班级排行 */}
@@ -1679,8 +1999,10 @@ export default function DataDashboard() {
             </div>
 
             {rankingPreview.items.length === 0 ? (
-              <div className="mt-3 rounded-xl bg-[#F8FAFC] p-4 text-center font-body text-[11px] text-[#94A3B8]">
+              <div className="mt-3 rounded-xl bg-[#F8FAFC] p-4 text-center font-body text-[11px] leading-relaxed text-[#94A3B8]">
                 本周期暂无成员参与记录
+                <br />
+                发布签到或作业后，这里会自动生成班级排行
               </div>
             ) : (
               <div className="mt-1.5 flex flex-col">
@@ -1700,40 +2022,82 @@ export default function DataDashboard() {
             )}
 
             <div className="mt-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 font-body text-[10px] leading-relaxed text-[#94A3B8]">
-              按个人综合分（100 − 扣分 + 加分）排序；无参与记录的成员保留并标注「暂无数据」；
+              按个人综合分（100 − 扣分 + 加分）排序；暂无记录时全员按 100 分并列展示；
               普通成员仅可查看本人数据。
             </div>
             </div>
           ) : null}
 
-          {/* 数据洞察 */}
+          {/* AI 解读（与数据洞察合并：发现 + 行动） */}
           <div className="w-full rounded-2xl border border-[#EDF1F7] bg-white p-4 shadow-[0_6px_18px_-12px_rgba(15,23,42,0.25)]">
-            <div className="flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4" style={{ color: ACCENT }} strokeWidth={2} />
-              <span className="font-heading text-[15px] font-semibold text-[#0F172A]">数据洞察</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4" style={{ color: ACCENT }} strokeWidth={2} />
+                <span className="font-heading text-[15px] font-semibold text-[#0F172A]">AI 解读</span>
+              </div>
+              <span
+                className={cn(
+                  'flex items-center gap-1 rounded-full px-2 py-0.5 font-body text-[9px] font-medium',
+                  sampleMode
+                    ? 'bg-[#FEF3C7] text-[#B45309]'
+                    : usingAiInsight
+                      ? 'bg-[#E8F0FF] text-[#1565D8]'
+                      : 'bg-[#F1F5F9] text-[#64748B]',
+                )}
+              >
+                {aiInsightLoading && viewHasData && !sampleMode ? (
+                  <RefreshCw className="h-2.5 w-2.5 animate-spin" strokeWidth={2} />
+                ) : null}
+                {insightBadge}
+              </span>
             </div>
             <div className="mt-3 flex flex-col gap-2">
-              {insights.map((item) => {
+              {insightList.map((item, idx) => {
                 const meta = TONE_META[item.tone];
                 const InsightIcon = meta.icon;
+                const action = insightActionTarget(item.actionKey, activeView);
                 return (
-                  <div key={item.title} className="flex items-start gap-2.5 rounded-xl bg-[#F8FAFC] p-2.5">
+                  <div
+                    key={`${item.title}-${idx}`}
+                    className="flex items-start gap-2.5 rounded-xl bg-[#F8FAFC] p-2.5"
+                  >
                     <span
                       className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
                       style={{ backgroundColor: meta.bg }}
                     >
                       <InsightIcon className="h-3.5 w-3.5" style={{ color: meta.color }} strokeWidth={2} />
                     </span>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="font-body text-[12px] font-semibold text-[#0F172A]">{item.title}</div>
                       <div className="mt-0.5 font-body text-[10px] leading-relaxed text-[#64748B]">
                         {item.desc}
                       </div>
+                      {action ? (
+                        <button
+                          type="button"
+                          onClick={() => navigate(action.path)}
+                          className="mt-1.5 inline-flex items-center gap-0.5 rounded-lg bg-white px-2 py-1 font-body text-[10px] font-medium text-[#1565D8] shadow-[0_1px_3px_rgba(15,23,42,0.08)] active:opacity-70"
+                        >
+                          {action.label}
+                          <ChevronRight className="h-3 w-3" strokeWidth={2} />
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 );
               })}
             </div>
+            <button
+              type="button"
+              onClick={askAi}
+              className="mt-2.5 flex w-full items-center justify-between rounded-xl bg-[#F5F8FF] px-3 py-2 active:opacity-70"
+            >
+              <span className="flex items-center gap-1.5 font-body text-[11px] font-medium text-[#1565D8]">
+                <MessageCircle className="h-3.5 w-3.5" strokeWidth={2} />
+                问 AI 助手：帮我分析班级周报
+              </span>
+              <ChevronRight className="h-3.5 w-3.5 text-[#1565D8]" strokeWidth={2} />
+            </button>
           </div>
 
           {/* 报表入口 */}
