@@ -7,6 +7,7 @@ import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { isNative } from '@/lib/capacitor';
+import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
 import { getCurrentOrgId, setCurrentOrg } from '@/hooks/useCurrentUser';
 import {
   ORG_TYPES,
@@ -55,7 +56,17 @@ const OWNER_ROLE_DEFAULT: Record<OrgType, string> = {
 export default function JoinClass() {
   const navigate = useNavigate();
   const location = useLocation();
+  useStatusBarStyle(false);
   const initialCreated = location.state?.createdClass || null;
+
+  // 返回目标明确化：不依赖浏览历史（注册/重置密码流程会留下旧的登录/注册页记录）
+  // 优先回到来源页；没有来源时，已登录用户回首页（与「跳过，稍后再加入班级」一致），未登录回登录页
+  const handleBack = useCallback(() => {
+    const from = (location.state as { from?: string } | null)?.from;
+    const loggedIn = Boolean(localStorage.getItem('accessToken'));
+    const target = from || (loggedIn ? '/home' : '/login');
+    navigate(target, { replace: true });
+  }, [location.state, navigate]);
 
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
@@ -310,9 +321,9 @@ export default function JoinClass() {
   return (
     <PhoneFrame className="bg-white" reserveSafeAreaTop safeAreaTopClassName="bg-white">
       <StatusBar />
-      <div className="box-border w-full flex-1 flex flex-col gap-4 px-6 pb-8 bg-white">
+      <div className="box-border w-full flex-1 flex flex-col gap-4 px-6 pb-[calc(var(--safe-bottom,0px)+24px)] bg-white">
             <div className="flex w-full flex-row items-center">
-              <BackButton className="-ml-2" onClick={() => navigate(-1)} />
+              <BackButton className="-ml-2" onClick={handleBack} />
               <div className="text-[20px]/[normal] text-[#1A1A1A] font-heading font-bold">加入或创建班级</div>
             </div>
             <div className="text-[13px]/[normal] text-[#6B7280] font-body">
@@ -366,7 +377,7 @@ export default function JoinClass() {
             <button
               type="button"
               data-pencil-name="Scan Button"
-              onClick={() => navigate('/scan')}
+              onClick={() => navigate('/scan', { state: location.state })}
               className="box-border flex h-[44px] w-full shrink-0 flex-row items-center justify-center gap-2 rounded-lg border border-[#0062FF] bg-[#0062FF0D] text-[14px] font-body font-semibold text-[#0062FF] active:opacity-80"
             >
               <ScanLine className="h-[18px] w-[18px]" strokeWidth={2} />
@@ -441,11 +452,11 @@ export default function JoinClass() {
             </div>
             <div
               data-pencil-name="Divider"
-              className="box-border w-[343px] h-[19px] shrink-0 flex flex-row gap-[12px] justify-center items-center"
+              className="box-border w-full max-w-[343px] self-center h-[19px] shrink-0 flex flex-row gap-[12px] justify-center items-center"
             >
               <div
                 data-pencil-name="Line"
-                className="box-border w-[120px] shrink-0 h-[1px] bg-[#E5E7EB]"
+                className="box-border min-w-0 flex-1 h-[1px] bg-[#E5E7EB]"
               ></div>
               <div
                 data-pencil-name="Or"
@@ -455,7 +466,7 @@ export default function JoinClass() {
               </div>
               <div
                 data-pencil-name="Line"
-                className="box-border w-[120px] shrink-0 h-[1px] bg-[#E5E7EB]"
+                className="box-border min-w-0 flex-1 h-[1px] bg-[#E5E7EB]"
               ></div>
             </div>
             <div
@@ -538,8 +549,8 @@ export default function JoinClass() {
                 </button>
               </div>
             )}
-            {/* 跳过按钮 */}
-            <div className="box-border w-full h-[40px] flex justify-center items-center mt-4">
+            {/* 跳过按钮：始终贴在底部安全区上方；内容超出时随页面滚动 */}
+            <div className="box-border w-full h-[40px] flex justify-center items-center mt-auto">
               <button
                 type="button"
                 className="text-[13px] text-[#9CA3AF] font-body cursor-pointer active:opacity-60 underline bg-transparent border-none p-0"

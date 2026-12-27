@@ -239,7 +239,7 @@ export default function MemberList() {
             <div className="text-[14px] font-body text-[#4B5563]">你还没有加入班级</div>
             <button
               type="button"
-              onClick={() => navigate('/join-class')}
+              onClick={() => navigate('/join-class', { state: { from: location.pathname } })}
               className="rounded-lg bg-[#0062FF] px-5 py-2.5 text-[13px] font-body font-semibold text-white active:opacity-80"
             >
               去加入班级

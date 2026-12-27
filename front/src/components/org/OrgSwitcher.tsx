@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, Check, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
@@ -16,6 +16,7 @@ interface OrgTodo {
 
 export default function OrgSwitcher() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useCurrentUser();
   const [open, setOpen] = useState(false);
   const [orgs, setOrgs] = useState<MyOrgItem[]>([]);
@@ -134,7 +135,7 @@ export default function OrgSwitcher() {
             type="button"
             onClick={() => {
               setOpen(false);
-              navigate('/join-class');
+              navigate('/join-class', { state: { from: location.pathname } });
             }}
             className="flex w-full items-center justify-center gap-2 rounded-[14px] bg-blue-50 py-3 text-[14px] font-semibold text-blue-600 transition-colors active:bg-blue-100"
           >
