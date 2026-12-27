@@ -3,6 +3,8 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { HomeworksService } from './homeworks.service';
 import { OcrService } from './ocr.service';
 import { PrismaService } from '../../common/database/prisma.service';
+import { MinioService } from '../../common/storage/minio.service';
+import { PushService } from '../push/push.service';
 import { CreateHomeworkDto, DelayApplicationDto, OfflineCheckDto, SubmitHomeworkDto } from './dto/homeworks.dto';
 
 jest.mock('uuid', () => ({
@@ -22,7 +24,7 @@ describe('HomeworksService', () => {
       findMany: jest.fn(),
       count: jest.fn(),
     },
-    homework_submissions: { upsert: jest.fn() },
+    homework_submissions: { upsert: jest.fn(), findUnique: jest.fn() },
     homework_delay_applications: {
       findFirst: jest.fn(),
       create: jest.fn(),
@@ -51,6 +53,8 @@ describe('HomeworksService', () => {
         HomeworksService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: OcrService, useValue: mockOcrService },
+        { provide: MinioService, useValue: { uploadBuffer: jest.fn(), downloadFile: jest.fn(), deleteFile: jest.fn() } },
+        { provide: PushService, useValue: { sendMessagePush: jest.fn().mockResolvedValue(undefined) } },
       ],
     }).compile();
 
@@ -190,6 +194,18 @@ describe('HomeworksService', () => {
           update: expect.objectContaining({ status: 'submitted', submitted_at: expect.any(Date) }),
         }),
       );
+    });
+
+    it('should retry upsert on concurrent conflict (P2002/P2034) and succeed', async () => {
+      prisma.class_members.findFirst.mockResolvedValue({ id: 'm1', role_level: 'member' });
+      prisma.homeworks.findFirst.mockResolvedValue({ id: 'h1', deadline: new Date(Date.now() + 3600_000) });
+      prisma.homework_submissions.findUnique.mockResolvedValue(null);      prisma.homework_submissions.upsert
+        .mockRejectedValueOnce({ code: 'P2002' })
+        .mockRejectedValueOnce({ code: 'P2034' })
+        .mockResolvedValueOnce({});
+
+      await expect(service.submit('class-1', 'h1', { content: '并发答案' }, 'u1')).resolves.toBeNull();
+      expect(prisma.homework_submissions.upsert).toHaveBeenCalledTimes(3);
     });
   });
 

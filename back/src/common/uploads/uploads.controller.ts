@@ -44,6 +44,9 @@ export class UploadsController {
       '.gif': 'image/gif',
       '.webp': 'image/webp',
       '.pdf': 'application/pdf',
+      '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      '.zip': 'application/zip',
     };
 
     const contentType = mimeTypes[ext] || 'application/octet-stream';

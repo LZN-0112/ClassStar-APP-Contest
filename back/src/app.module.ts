@@ -36,6 +36,8 @@ import { ArchiveModule } from './modules/archive/archive.module';
 import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
 import { PushModule } from './modules/push/push.module';
 import { ObservabilityModule } from './common/observability/observability.module';
+import { MinioModule } from './common/storage/minio.module';
+import { LegacyMediaMigrationService } from './common/storage/legacy-media-migration.service';
 
 @Module({
   imports: [
@@ -78,10 +80,12 @@ import { ObservabilityModule } from './common/observability/observability.module
     AiAssistantModule,
     PushModule,
     ObservabilityModule,
+    MinioModule,
   ],
   controllers: [AppController],
   providers: [
     AppService,
+    LegacyMediaMigrationService,
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,

@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, BadRequestException, ForbiddenException 
 import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../../common/database/prisma.service';
 import { PrivacyService } from '@/common/privacy/privacy.service';
+import { safeMediaUrl } from '@/common/utils/media-url.util';
 import { PushService } from '../push/push.service';
 import {
   CreateAttendanceDto,
@@ -246,19 +247,29 @@ export class AttendancesService {
       }
     }
 
-    const record = await this.prisma.attendance_records.create({
-      data: {
-        id: uuidv4(),
-        attendance_id: id,
-        student_id: studentId,
-        status: 'present',
-        check_in_at: now,
-        check_in_method: dto.method,
-        latitude: dto.latitude != null ? dto.latitude : undefined,
-        longitude: dto.longitude != null ? dto.longitude : undefined,
-        selfie_url: dto.selfieUrl,
-      },
-    });
+    let record: { id: string; status: string | null; check_in_at: Date | null };
+    try {
+      record = await this.prisma.attendance_records.create({
+        data: {
+          id: uuidv4(),
+          attendance_id: id,
+          student_id: studentId,
+          status: 'present',
+          check_in_at: now,
+          check_in_method: dto.method,
+          latitude: dto.latitude != null ? dto.latitude : undefined,
+          longitude: dto.longitude != null ? dto.longitude : undefined,
+          selfie_url: dto.selfieUrl,
+        },
+      });
+    } catch (err: any) {
+      // 同一学生并发提交时，后到的请求会命中唯一键 uk_attendance_student（P2002），
+      // 按业务语义转为幂等拒绝的 400，而不是 500
+      if (err?.code === 'P2002') {
+        throw new BadRequestException('您已完成签到，无需重复操作');
+      }
+      throw err;
+    }
 
     return { id: record.id, status: record.status, checkInAt: record.check_in_at };
   }
@@ -358,7 +369,7 @@ export class AttendancesService {
         userId: r.student_id,
         name: r.users.name,
         studentId: r.users.student_id,
-        avatar: r.users.avatar,
+        avatar: safeMediaUrl(r.users.avatar),
         checkInAt: r.check_in_at,
         method: r.check_in_method,
       })),
@@ -366,13 +377,13 @@ export class AttendancesService {
         userId: m.user_id,
         name: m.users.name,
         studentId: m.users.student_id,
-        avatar: m.users.avatar,
+        avatar: safeMediaUrl(m.users.avatar),
       })),
       leaveList: visibleLeaves.map((l) => ({
         userId: l.student_id,
         name: l.users_leave_applications_student_idTousers.name,
         studentId: l.users_leave_applications_student_idTousers.student_id,
-        avatar: l.users_leave_applications_student_idTousers.avatar,
+        avatar: safeMediaUrl(l.users_leave_applications_student_idTousers.avatar),
       })),
     };
   }
@@ -604,7 +615,7 @@ export class AttendancesService {
         id: a.users_leave_applications_student_idTousers.id,
         name: a.users_leave_applications_student_idTousers.name,
         studentId: a.users_leave_applications_student_idTousers.student_id,
-        avatar: a.users_leave_applications_student_idTousers.avatar,
+        avatar: safeMediaUrl(a.users_leave_applications_student_idTousers.avatar),
       },
       reason: a.reason,
       status: a.status,
@@ -642,7 +653,7 @@ export class AttendancesService {
         id: a.users_leave_applications_student_idTousers.id,
         name: a.users_leave_applications_student_idTousers.name,
         studentId: a.users_leave_applications_student_idTousers.student_id,
-        avatar: a.users_leave_applications_student_idTousers.avatar,
+        avatar: safeMediaUrl(a.users_leave_applications_student_idTousers.avatar),
       },
       reason: a.reason,
       createdAt: a.created_at,

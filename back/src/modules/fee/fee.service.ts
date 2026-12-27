@@ -13,6 +13,7 @@ import { PrismaService } from '@/common/database/prisma.service';
 import { RedisService } from '@/common/cache/redis.service';
 import { MinioService } from '@/common/storage/minio.service';
 import { MinioPresignedService } from '@/common/storage/minio-presigned.service';
+import { safeMediaUrl } from '@/common/utils/media-url.util';
 import {
   AddFeeRecordDto,
   UpdateFeeRecordDto,
@@ -576,7 +577,7 @@ export class FeeService {
           userId: row.user_id,
           name: user?.name || '成员',
           studentId: user?.student_id || null,
-          avatar: user?.avatar || null,
+          avatar: safeMediaUrl(user?.avatar || null),
           amount: Number(row.amount),
           status: row.status,
           paidAt: row.paid_at,

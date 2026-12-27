@@ -7,6 +7,7 @@ export class MinioPresignedService {
   private readonly client: Minio.Client;
   private readonly bucketName: string;
   private readonly publicUrl: string;
+  private readonly uploadsBase: string;
 
   constructor(private readonly configService: ConfigService) {
     this.client = new Minio.Client({
@@ -21,9 +22,16 @@ export class MinioPresignedService {
       'MINIO_PUBLIC_URL',
       `http://${this.configService.get('MINIO_ENDPOINT', 'localhost')}:${this.configService.get('MINIO_PORT', '9000')}`,
     );
+    const prefix = String(this.configService.get('API_PREFIX') || 'api/v1').replace(/^\/+|\/+$/g, '');
+    this.uploadsBase = `/${prefix}`;
   }
 
   async getPresignedUrl(fileUrl: string, expirySeconds = 3600): Promise<string> {
+    // 本地回退存储（未接 MinIO）返回 /uploads/xxx，由公开静态接口 ${API_PREFIX}/uploads/* 提供访问，
+    // 直接返回可访问地址，避免再按 MinIO 地址解析导致 500
+    if (fileUrl && fileUrl.startsWith('/uploads/')) {
+      return `${this.uploadsBase}${fileUrl}`;
+    }
     const objectName = this.extractObjectName(fileUrl);
     if (!objectName) {
       throw new Error('无效的 MinIO 文件地址');

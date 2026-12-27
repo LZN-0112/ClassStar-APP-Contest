@@ -11,6 +11,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/database/prisma.service';
 import { MinioService } from '@/common/storage/minio.service';
 import { normalizeUploadFileName } from '@/common/utils/upload-name.util';
+import { safeMediaUrl } from '@/common/utils/media-url.util';
 import { PushService } from '../push/push.service';
 import { OcrService } from './ocr.service';
 import {
@@ -338,25 +339,39 @@ export class HomeworksService {
       }
     }
 
-    await this.prisma.homework_submissions.upsert({
-      where: {
-        homework_id_student_id: { homework_id: id, student_id: userId },
-      },
-      create: {
-        id: uuidv4(),
-        homework_id: id,
-        student_id: userId,
-        content,
-        attachments: attachments as unknown as Prisma.InputJsonValue,
-        status: 'submitted',
-      },
-      update: {
-        content,
-        attachments: attachments as unknown as Prisma.InputJsonValue,
-        status: 'submitted',
-        submitted_at: new Date(),
-      },
-    });
+    // 并发提交同一作业时 upsert 可能触发唯一键竞争（P2002：另一请求已插入）或写冲突 / 死锁（P2034），
+    // 退避重试走 update / 幂等成功，避免偶发 500
+    const maxAttempts = 4;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.prisma.homework_submissions.upsert({
+          where: {
+            homework_id_student_id: { homework_id: id, student_id: userId },
+          },
+          create: {
+            id: uuidv4(),
+            homework_id: id,
+            student_id: userId,
+            content,
+            attachments: attachments as unknown as Prisma.InputJsonValue,
+            status: 'submitted',
+          },
+          update: {
+            content,
+            attachments: attachments as unknown as Prisma.InputJsonValue,
+            status: 'submitted',
+            submitted_at: new Date(),
+          },
+        });
+        break;
+      } catch (err: any) {
+        const retryable = err?.code === 'P2002' || err?.code === 'P2034';
+        if (!retryable || attempt >= maxAttempts) {
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20 * attempt + Math.floor(Math.random() * 30)));
+      }
+    }
 
     return null;
   }
@@ -840,7 +855,7 @@ export class HomeworksService {
         studentId: member.user_id,
         studentNo: member.users.student_id || '',
         studentName: member.users.name,
-        avatar: member.users.avatar || null,
+        avatar: safeMediaUrl(member.users.avatar || null),
         submissionId: submission?.id || null,
         status: submission?.status || 'unsubmitted',
         submittedAt: submission?.submitted_at || null,
@@ -902,7 +917,7 @@ export class HomeworksService {
         id: submission.users.id,
         name: submission.users.name,
         studentNo: submission.users.student_id || '',
-        avatar: submission.users.avatar || null,
+        avatar: safeMediaUrl(submission.users.avatar || null),
       },
       content: submission.content || '',
       attachments: normalizeAttachments(submission.attachments),

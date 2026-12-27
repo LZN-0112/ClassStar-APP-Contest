@@ -9,6 +9,7 @@ import { PrismaService } from '@/common/database/prisma.service';
 import { RedisService } from '@/common/cache/redis.service';
 import { MinioService } from '@/common/storage/minio.service';
 import { MinioPresignedService } from '@/common/storage/minio-presigned.service';
+import { safeMediaUrl } from '@/common/utils/media-url.util';
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -486,7 +487,7 @@ export class ActivitiesService {
         id: r.id,
         studentId: r.student_id,
         studentName: r.users?.name,
-        studentAvatar: r.users?.avatar,
+        studentAvatar: safeMediaUrl(r.users?.avatar),
         status: r.status,
         registeredAt: r.registered_at,
       })),

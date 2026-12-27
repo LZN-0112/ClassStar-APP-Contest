@@ -3,6 +3,7 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { AttendancesService } from './attendances.service';
 import { PrismaService } from '../../common/database/prisma.service';
 import { PrivacyService } from '../../common/privacy/privacy.service';
+import { PushService } from '../push/push.service';
 import { CreateAttendanceDto, LeaveApplicationDto, ReviewLeaveDto } from './dto/attendances.dto';
 
 jest.mock('uuid', () => ({
@@ -71,6 +72,7 @@ describe('AttendancesService', () => {
         AttendancesService,
         PrivacyService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: PushService, useValue: { sendMessagePush: jest.fn().mockResolvedValue(undefined) } },
       ],
     }).compile();
 
@@ -274,6 +276,17 @@ describe('AttendancesService', () => {
       await expect(service.checkIn('class-1', 'att-1', { method: 'face' }, 'u1')).rejects.toThrow(
         '请上传水印拍照照片',
       );
+    });
+
+    it('should map concurrent duplicate unique conflict (P2002) to BadRequest instead of 500', async () => {
+      prisma.attendances.findFirst.mockResolvedValue(openAttendance({ method: 'code', code: '8888' }));
+      // 并发窗口内预检查未命中，写入时命中唯一键 uk_attendance_student
+      prisma.attendance_records.findFirst.mockResolvedValue(null);
+      prisma.attendance_records.create.mockRejectedValue({ code: 'P2002' });
+
+      await expect(
+        service.checkIn('class-1', 'att-1', { method: 'code', code: '8888' }, 'u1'),
+      ).rejects.toThrow('您已完成签到，无需重复操作');
     });
   });
 

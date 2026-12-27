@@ -16,6 +16,7 @@ import { ExcelParserService } from '@/common/utils/excel-parser.service';
 import { PrivacyService } from '@/common/privacy/privacy.service';
 import { ClassPermissionService } from '@/common/permissions/class-permission.service';
 import { isSystemAccount } from '@/common/utils/system-account.util';
+import { safeMediaUrl } from '@/common/utils/media-url.util';
 import {
   CreateClassDto,
   JoinClassDto,
@@ -449,7 +450,7 @@ export class ClassesService {
           id: m.id,
           userId: m.user_id,
           name: m.users.name,
-          avatar: m.users.avatar,
+          avatar: safeMediaUrl(m.users.avatar),
           studentId: canSeeClassInfo ? m.users.student_id : null,
           phone: canSeeContact
             ? m.users.phone.replace(/(\d{3})\d{4}(\d{4})/, '$1****$2')
@@ -508,7 +509,7 @@ export class ClassesService {
       id: member.id,
       userId: member.user_id,
       name: member.users.name,
-      avatar: member.users.avatar,
+      avatar: safeMediaUrl(member.users.avatar),
       studentId: this.privacyService.canView(levels.classInfo, context)
         ? member.users.student_id
         : null,
