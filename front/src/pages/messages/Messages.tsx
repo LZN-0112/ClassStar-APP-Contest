@@ -50,6 +50,8 @@ interface MessageItem {
   isRead: boolean;
   requireAck: boolean;
   status: string;
+  /** 定时通知的计划发布时间，仅定时发布的通知有值 */
+  scheduledAt?: string | null;
   createdAt: string;
   publisher?: { id: string; name: string; avatar?: string };
   ackDeadline?: string | null;
@@ -142,7 +144,28 @@ function deadlineText(deadline?: string | null) {
   return `${Math.floor(hours / 24)} 天后截止`;
 }
 
+/** 定时通知的计划发布时间文案：今天/明天 08:00 发布 */
+function scheduleText(iso?: string | null) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dayDiff = Math.round(
+    (new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() -
+      startOfToday.getTime()) /
+      86400000,
+  );
+  const hm = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  if (dayDiff === 0) return `今天 ${hm} 发布`;
+  if (dayDiff === 1) return `明天 ${hm} 发布`;
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${hm} 发布`;
+}
+
 function statusBadge(message: MessageItem) {
+  // 定时通知优先展示「定时发布」，到点发布后再走签收/已结束等状态
+  if (message.status === 'scheduled') {
+    return { text: '定时发布', cls: 'bg-[#EEF2FF] text-[#4F46E5]' };
+  }
   if (message.requireAck) {
     if (message.isAcked) return { text: '已签收', cls: 'bg-[#ECFDF5] text-[#059669]' };
     if (message.ackDeadline && new Date(message.ackDeadline).getTime() <= Date.now()) {
@@ -313,7 +336,7 @@ export default function Messages() {
         localStorage.setItem(`message-pinned-${classId}`, JSON.stringify([...next]));
         return next;
       });
-      toast.success('已删除通知');
+      toast.success(pendingDelete.status === 'scheduled' ? '已取消定时通知' : '已删除通知');
       setPendingDelete(null);
       setSwipedId(null);
     } catch (err) {
@@ -486,9 +509,9 @@ export default function Messages() {
   }, []);
   useMarkMessagesRead(classId, messages, handleMarked);
 
-  /** 待我处理：要求签收且我还没签收的消息 */
+  /** 待我处理：要求签收且我还没签收的消息（定时通知尚未发布，不计入） */
   const todoCount = useMemo(
-    () => messages.filter((m) => m.requireAck && !m.isAcked).length,
+    () => messages.filter((m) => m.status !== 'scheduled' && m.requireAck && !m.isAcked).length,
     [messages],
   );
   const unreadCount = useMemo(() => messages.filter((m) => !m.isRead).length, [messages]);
@@ -497,7 +520,12 @@ export default function Messages() {
     const kw = keyword.trim().toLowerCase();
     return messages.filter((m) => {
       if (filter === 'unread' && m.isRead) return false;
-      if (filter === 'todo' && !(m.requireAck && !m.isAcked)) return false;
+      if (
+        filter === 'todo' &&
+        (m.status === 'scheduled' || !(m.requireAck && !m.isAcked))
+      ) {
+        return false;
+      }
       if (!kw) return true;
       const publisher = m.publisher?.name || '';
       return `${m.title} ${m.content} ${publisher}`.toLowerCase().includes(kw);
@@ -547,12 +575,14 @@ export default function Messages() {
   const renderMessageCard = (message: MessageItem) => {
     const style = typeStyles[message.type] || fallbackStyle;
     const Icon = style.icon;
+    const isScheduled = message.status === 'scheduled';
     const badge = statusBadge(message);
-    const deadline = deadlineText(message.ackDeadline);
+    const deadline = isScheduled ? null : deadlineText(message.ackDeadline);
+    const scheduledLabel = isScheduled ? scheduleText(message.scheduledAt) : null;
     const pinned = pinnedIds.has(message.id);
     const deletable = canDeleteMessage(message);
     const progress =
-      message.requireAck && memberCount > 0
+      !isScheduled && message.requireAck && memberCount > 0
         ? Math.min(100, Math.round(((message.ackCount || 0) / memberCount) * 100))
         : null;
 
@@ -575,7 +605,7 @@ export default function Messages() {
               className="flex w-[60px] flex-col items-center justify-center gap-1 bg-[#EF4444] font-body text-[11px] font-medium text-white active:opacity-90"
             >
               <Trash2 className="h-[18px] w-[18px]" strokeWidth={2} />
-              <span className="leading-tight">删除</span>
+              <span className="leading-tight">{message.status === 'scheduled' ? '取消定时' : '删除'}</span>
             </button>
           )}
         </div>
@@ -637,7 +667,11 @@ export default function Messages() {
                 <span>·</span>
                 <span className="truncate">{message.publisher?.name || '未知'}</span>
                 <span>·</span>
-                <span className="shrink-0">{formatTime(message.createdAt)}</span>
+                {scheduledLabel ? (
+                  <span className="shrink-0 font-medium text-[#4F46E5]">{scheduledLabel}</span>
+                ) : (
+                  <span className="shrink-0">{formatTime(message.createdAt)}</span>
+                )}
                 {deadline && (
                   <>
                     <span>·</span>
@@ -880,9 +914,13 @@ export default function Messages() {
 
       <ConfirmDialog
         open={!!pendingDelete}
-        title="删除通知"
-        description="删除后全班成员都将看不到这条通知，且无法恢复。"
-        confirmText="删除"
+        title={pendingDelete?.status === 'scheduled' ? '取消定时通知' : '删除通知'}
+        description={
+          pendingDelete?.status === 'scheduled'
+            ? '取消后这条通知不会发送给班级成员，且无法恢复。'
+            : '删除后全班成员都将看不到这条通知，且无法恢复。'
+        }
+        confirmText={pendingDelete?.status === 'scheduled' ? '取消定时' : '删除'}
         danger
         loading={deleting}
         onCancel={() => {

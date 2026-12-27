@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Bell, Paperclip } from 'lucide-react';
 import PageLayout from '@/components/layout/PageLayout';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { api, resolveFileUrl } from '@/lib/api';
 import { toast } from 'sonner';
@@ -19,7 +20,9 @@ interface MessageDetailData {
   requireAck: boolean;
   ackDeadline?: string;
   isAcked: boolean;
-  status: 'published' | 'ended';
+  status: 'published' | 'ended' | 'scheduled';
+  /** 定时通知的计划发布时间，仅定时发布的通知有值 */
+  scheduledAt?: string | null;
   createdAt: string;
   publisher?: { id: string; name: string; avatar?: string };
   attachments?: Array<{
@@ -59,6 +62,8 @@ export default function MessageDetail() {
   const [loadError, setLoadError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [acking, setAcking] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   // 从推送点击进入时，消息可能属于用户当前未选中的组织，优先使用链接携带的 classId
   const classId = searchParams.get('classId') || user?.classId;
@@ -92,8 +97,8 @@ export default function MessageDetail() {
         const res = await api.get(`/classes/${classId}/messages/${messageId}`);
         const data = res.data.data || res.data;
         setMessage(data);
-        // 普通通知打开即已读；签收类要等签收完成才算处理完，红点保留
-        if (!data.requireAck || data.isAcked) {
+        // 普通通知打开即已读；签收类要等签收完成才算处理完，红点保留；定时通知尚未发布不标记
+        if (data.status !== 'scheduled' && (!data.requireAck || data.isAcked)) {
           void markRead();
         }
       } catch (err) {
@@ -127,6 +132,20 @@ export default function MessageDetail() {
       }
     } finally {
       setAcking(false);
+    }
+  };
+
+  const handleCancelScheduled = async () => {
+    if (!message || !classId || cancelling) return;
+    setCancelling(true);
+    try {
+      await api.delete(`/classes/${classId}/messages/${message.id}`);
+      toast.success('已取消定时通知');
+      navigate('/messages', { replace: true });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '取消失败，请稍后重试');
+      setCancelling(false);
+      setCancelOpen(false);
     }
   };
 
@@ -185,31 +204,45 @@ export default function MessageDetail() {
           data-pencil-name="Time"
           className="text-[11px]/[normal] box-border text-left font-caption font-normal text-[#4B5563] [white-space:nowrap]"
         >
-          发布时间：{formatDateTime(message.createdAt)}
+          {message.status === 'scheduled'
+            ? `定时发布时间：${formatDateTime(message.scheduledAt || undefined)}`
+            : `发布时间：${formatDateTime(message.createdAt)}`}
         </div>
         <div className="flex flex-row items-center gap-2">
           <span
             className={`box-border rounded-full px-2 py-0.5 text-[11px]/[normal] font-body font-semibold ${
-              message.status === 'ended'
-                ? 'bg-[#E5E7EB] text-[#6B7280]'
-                : 'bg-[#DBEAFE] text-[#0062FF]'
+              message.status === 'scheduled'
+                ? 'bg-[#EEF2FF] text-[#4F46E5]'
+                : message.status === 'ended'
+                  ? 'bg-[#E5E7EB] text-[#6B7280]'
+                  : 'bg-[#DBEAFE] text-[#0062FF]'
             }`}
           >
-            {message.status === 'ended' ? '已结束' : '进行中'}
+            {message.status === 'scheduled'
+              ? '定时发布'
+              : message.status === 'ended'
+                ? '已结束'
+                : '进行中'}
           </span>
         </div>
 
-        {!message.type?.startsWith('homework') && (
+        {!message.type?.startsWith('homework') &&
+          message.status !== 'scheduled' &&
+          (message.eventTime || message.location || message.requireAck) && (
           <div
             data-pencil-name="Info Card"
             className="box-border flex w-full flex-col gap-2 rounded-lg border border-[#E5E7EB] bg-white p-4 shadow-soft"
           >
-            <div className="text-[14px]/[normal] font-body font-medium text-[#1A1A1A]">
-              📅 时间：{formatDateTime(message.eventTime)}
-            </div>
-            <div className="text-[14px]/[normal] font-body font-medium text-[#1A1A1A]">
-              📍 地点：{message.location || '-'}
-            </div>
+            {message.eventTime && (
+              <div className="text-[14px]/[normal] font-body font-medium text-[#1A1A1A]">
+                📅 时间：{formatDateTime(message.eventTime)}
+              </div>
+            )}
+            {message.location && (
+              <div className="text-[14px]/[normal] font-body font-medium text-[#1A1A1A]">
+                📍 地点：{message.location}
+              </div>
+            )}
             {message.requireAck && (
               <div className="text-[14px]/[normal] font-body font-medium text-[#1A1A1A]">
                 ⏰ 签收截止：{message.ackDeadline ? formatDateTime(message.ackDeadline) : '不限制'}
@@ -252,7 +285,15 @@ export default function MessageDetail() {
           </div>
         )}
 
-        {message.requireAck && message.ackDeadline && !message.isAcked && new Date() > new Date(message.ackDeadline) && (
+        {message.status === 'scheduled' && message.requireAck && (
+          <div className="box-border rounded-lg bg-[#EEF2FF] p-3">
+            <div className="text-[13px]/[normal] font-body font-medium text-[#4F46E5]">
+              该通知已开启签收确认，到点发布后班级成员即可签收
+            </div>
+          </div>
+        )}
+
+        {message.status !== 'scheduled' && message.requireAck && message.ackDeadline && !message.isAcked && new Date() > new Date(message.ackDeadline) && (
           <div className="box-border rounded-lg bg-[#FEE2E2] p-3">
             <div className="text-[13px]/[normal] font-body font-medium text-[#EF4444]">
               该通知已超过签收截止时间
@@ -303,7 +344,7 @@ export default function MessageDetail() {
           </button>
         )}
 
-        {message.requireAck && (
+        {message.status !== 'scheduled' && message.requireAck && (
           <button
             type="button"
             onClick={handleAckClick}
@@ -320,7 +361,20 @@ export default function MessageDetail() {
           </button>
         )}
 
-        {isAdmin && (
+        {message.status === 'scheduled' && (
+          <button
+            type="button"
+            onClick={() => setCancelOpen(true)}
+            data-pencil-name="Cancel Scheduled Button"
+            className="box-border flex h-[52px] w-full shrink-0 items-center justify-center rounded-lg border border-[#FCA5A5] bg-white px-4 active:opacity-90"
+          >
+            <span className="text-[16px]/[normal] font-body font-semibold text-[#EF4444] [white-space:nowrap]">
+              取消定时发布
+            </span>
+          </button>
+        )}
+
+        {isAdmin && message.status !== 'scheduled' && (
           <button
             type="button"
             onClick={() => navigate(`/message-stats/${message.id}?classId=${classId}`)}
@@ -333,6 +387,19 @@ export default function MessageDetail() {
           </button>
         )}
       </div>
+
+      <ConfirmDialog
+        open={cancelOpen}
+        title="取消定时通知"
+        description="取消后这条通知不会发送给班级成员，且无法恢复。"
+        confirmText="取消定时"
+        danger
+        loading={cancelling}
+        onCancel={() => {
+          if (!cancelling) setCancelOpen(false);
+        }}
+        onConfirm={handleCancelScheduled}
+      />
     </PageLayout>
   );
 }

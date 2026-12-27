@@ -85,6 +85,11 @@ export class CreateMessageDto {
   @IsOptional()
   @IsDateString()
   ackDeadline?: string;
+
+  @ApiPropertyOptional({ description: '定时发布时间；晚于当前时间时转为定时发布，到点后自动发出' })
+  @IsOptional()
+  @IsDateString()
+  scheduledAt?: string;
 }
 
 export class MarkMessagesReadDto {

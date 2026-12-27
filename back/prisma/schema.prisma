@@ -616,6 +616,7 @@ model messages {
   require_ack         Boolean               @default(false)
   reminder_interval   Int?
   ack_deadline        DateTime?             @db.DateTime(0)
+  scheduled_at        DateTime?
   status              String                @default("published") @db.VarChar(20)
   source_type         String?               @db.VarChar(20)
   source_id           String?               @db.Char(36)

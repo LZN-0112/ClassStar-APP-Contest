@@ -35,6 +35,13 @@ export class MessagesService {
     const content = dto.content?.trim();
     if (!title) throw new BadRequestException('通知标题不能为空');
     if (!content) throw new BadRequestException('通知内容不能为空');
+    const scheduledAt = dto.scheduledAt ? new Date(dto.scheduledAt) : null;
+    if (scheduledAt && (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() <= Date.now())) {
+      throw new BadRequestException('定时发布时间需晚于当前时间');
+    }
+    // 定时发布：先入库为 scheduled，由定时任务到点改为 published 并补建已读记录与推送
+    const isScheduled = !!scheduledAt;
+    const status = isScheduled ? 'scheduled' : (dto.status ?? 'published');
     const messageId = uuidv4();
     let recipientIds: string[] = [];
 
@@ -52,7 +59,8 @@ export class MessagesService {
           reminder_interval: dto.reminderInterval,
           require_ack: dto.requireAck ?? false,
           ack_deadline: dto.ackDeadline ? new Date(dto.ackDeadline) : undefined,
-          status: dto.status ?? 'published',
+          scheduled_at: scheduledAt ?? undefined,
+          status,
           source_type: source?.type,
           source_id: source?.id,
         },
@@ -70,24 +78,26 @@ export class MessagesService {
         });
       }
 
-      // 初始化所有班级成员的已读记录
-      const members = await tx.class_members.findMany({
-        where: { class_id: classId },
-        select: { user_id: true },
-      });
-      await tx.message_reads.createMany({
-        data: members.map((m) => ({
-          id: uuidv4(),
-          message_id: messageId,
-          user_id: m.user_id,
-        })),
-      });
-      // 发布者本人不需要接收推送
-      recipientIds = members.map((m) => m.user_id).filter((id) => id !== publisherId);
+      if (!isScheduled) {
+        // 初始化所有班级成员的已读记录
+        const members = await tx.class_members.findMany({
+          where: { class_id: classId },
+          select: { user_id: true },
+        });
+        await tx.message_reads.createMany({
+          data: members.map((m) => ({
+            id: uuidv4(),
+            message_id: messageId,
+            user_id: m.user_id,
+          })),
+        });
+        // 发布者本人不需要接收推送
+        recipientIds = members.map((m) => m.user_id).filter((id) => id !== publisherId);
+      }
     });
 
     // 推送为旁路能力：接口先返回，失败不影响消息落库
-    if ((dto.status ?? 'published') === 'published' && recipientIds.length) {
+    if (status === 'published' && recipientIds.length) {
       void this.push.sendMessagePush(recipientIds, {
         title: dto.title,
         content: dto.content,
@@ -97,7 +107,7 @@ export class MessagesService {
       });
     }
 
-    return { id: messageId };
+    return { id: messageId, status };
   }
 
   /**
@@ -156,7 +166,7 @@ export class MessagesService {
   async findAll(
     classId: string,
     userId: string,
-    options: { type?: string; page?: number; pageSize?: number },
+    options: { type?: string; page?: number; pageSize?: number; excludeScheduled?: boolean },
   ) {
     const { type, page = 1, pageSize = 20 } = options;
     const pageNum = Math.max(1, Number(page) || 1);
@@ -164,6 +174,14 @@ export class MessagesService {
     const skip = pageNum > 1 ? (pageNum - 1) * pageSizeNum : undefined;
 
     const where: any = { class_id: classId };
+    if (options.excludeScheduled) {
+      where.status = { not: 'scheduled' };
+    } else {
+      // 定时通知到点前仅发布者本人可见（列表带「定时发布」标记），其余成员发布后才可见
+      where.AND = [
+        { OR: [{ status: { not: 'scheduled' } }, { status: 'scheduled', publisher_id: userId }] },
+      ];
+    }
     if (type) {
       where.type = type;
       // 私密类型只返回当前用户作为接收人的消息
@@ -222,6 +240,7 @@ export class MessagesService {
           endedAttendanceMessageIds.has(m.id),
         requireAck: m.require_ack,
         status: m.status,
+        scheduledAt: m.scheduled_at,
         ackDeadline: m.ack_deadline,
         isAcked: m.message_acks.length > 0,
         ackCount: m._count.message_acks,
@@ -263,6 +282,7 @@ export class MessagesService {
     const rows = await this.prisma.messages.findMany({
       where: {
         class_id: classId,
+        status: { not: 'scheduled' },
         publisher_id: { not: userId },
         message_reads: { none: { user_id: userId, read_at: { not: null } } },
         OR: [
@@ -300,6 +320,7 @@ export class MessagesService {
 
     if (
       !message ||
+      (message.status === 'scheduled' && message.publisher_id !== userId) ||
       (PRIVATE_MESSAGE_TYPES.includes(message.type) && message.message_reads.length === 0)
     ) {
       throw new NotFoundException('通知不存在');
@@ -323,6 +344,7 @@ export class MessagesService {
       ackDeadline: message.ack_deadline,
       isAcked: !!acked,
       status: message.status,
+      scheduledAt: message.scheduled_at,
       publisher: message.users,
       attachments: message.message_attachments,
       createdAt: message.created_at,
@@ -342,6 +364,7 @@ export class MessagesService {
       where: {
         id: { in: uniqueIds },
         class_id: classId,
+        status: { not: 'scheduled' },
         publisher_id: { not: userId },
         AND: [
           {
@@ -378,7 +401,7 @@ export class MessagesService {
 
   async markAsRead(classId: string, id: string, userId: string) {
     const message = await this.prisma.messages.findFirst({
-      where: { id, class_id: classId },
+      where: { id, class_id: classId, status: { not: 'scheduled' } },
     });
     if (!message) {
       throw new NotFoundException('通知不存在');
@@ -400,7 +423,7 @@ export class MessagesService {
 
   async ack(classId: string, id: string, userId: string) {
     const message = await this.prisma.messages.findFirst({
-      where: { id, class_id: classId },
+      where: { id, class_id: classId, status: { not: 'scheduled' } },
     });
     if (!message) {
       throw new NotFoundException('通知不存在');

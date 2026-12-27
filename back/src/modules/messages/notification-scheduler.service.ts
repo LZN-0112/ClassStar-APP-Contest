@@ -70,6 +70,69 @@ export class NotificationSchedulerService {
   }
 
   /**
+   * 每分钟执行一次，发布到期的定时通知：
+   * 将 scheduled 改为 published，补建全班级已读记录并推送
+   */
+  @Cron('* * * * *')
+  async publishScheduledMessages() {
+    const due = await this.prisma.messages.findMany({
+      where: { status: 'scheduled', scheduled_at: { lte: new Date() } },
+      select: {
+        id: true,
+        class_id: true,
+        publisher_id: true,
+        title: true,
+        content: true,
+        type: true,
+      },
+    });
+    if (due.length === 0) return;
+
+    for (const message of due) {
+      try {
+        // 原子抢占：多实例/重复轮询时只有一个执行者能发布该通知
+        const claimed = await this.prisma.messages.updateMany({
+          where: { id: message.id, status: 'scheduled' },
+          data: { status: 'published' },
+        });
+        if (claimed.count === 0) continue;
+
+        const members = await this.prisma.class_members.findMany({
+          where: { class_id: message.class_id },
+          select: { user_id: true },
+        });
+        if (members.length) {
+          await this.prisma.message_reads.createMany({
+            data: members.map((m) => ({
+              id: uuidv4(),
+              message_id: message.id,
+              user_id: m.user_id,
+            })),
+            skipDuplicates: true,
+          });
+        }
+
+        // 发布者本人不需要接收推送
+        const recipientIds = members
+          .map((m) => m.user_id)
+          .filter((id) => id !== message.publisher_id);
+        if (recipientIds.length) {
+          void this.push.sendMessagePush(recipientIds, {
+            title: message.title,
+            content: message.content,
+            messageId: message.id,
+            classId: message.class_id,
+            type: message.type,
+          });
+        }
+        this.logger.log(`定时通知已发布 (message_id: ${message.id})`);
+      } catch (error) {
+        this.logger.error(`发布定时通知失败 (message_id: ${message.id})`, error.stack);
+      }
+    }
+  }
+
+  /**
    * 立即处理指定提醒（用于“一键提醒”即时下发，无需等待定时任务轮询）
    */
   async processReminderById(reminderId: string) {

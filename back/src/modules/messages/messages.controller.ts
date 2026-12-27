@@ -47,8 +47,14 @@ export class MessagesController {
     @Query('type') type?: string,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page?: number,
     @Query('pageSize', new DefaultValuePipe(20), ParseIntPipe) pageSize?: number,
+    @Query('excludeScheduled') excludeScheduled?: string,
   ) {
-    return this.messagesService.findAll(classId, userId, { type, page, pageSize });
+    return this.messagesService.findAll(classId, userId, {
+      type,
+      page,
+      pageSize,
+      excludeScheduled: excludeScheduled === '1' || excludeScheduled === 'true',
+    });
   }
 
   @Get('unread-count')
