@@ -54,6 +54,34 @@ describe('AiAssistantService P0 只读问答', () => {
 
   const ask = (text: string, userId = managerId) => service.ask(userId, { classId, text });
 
+  describe('日期与投票路由', () => {
+    it('日期时间回查：上下文内有 1月6日 18:00 时放行，编造的日期/时刻被识别', () => {
+      const check = (service as any).findUngroundedDateTime.bind(service);
+      expect(check('截止 1月6日 18:00', '截止 1月6日 18:00')).toEqual([]);
+      expect(check('截止 2027-01-06 18:00', '截止 1月6日 18:00')).toEqual([]);
+      expect(check('截止 1月1日 10:00', '截止 1月6日 18:00')).toEqual(['1月1日', '10:00']);
+    });
+
+    it('问投票选项时列出选项，而不是落到未投名单', async () => {
+      prisma.votes.findFirst.mockResolvedValue({
+        id: 'vote-1',
+        title: '寒假班级活动形式',
+        deadline: new Date('2027-01-10T18:00:00+08:00'),
+        status: 'active',
+      });
+      prisma.vote_options.findMany.mockResolvedValue([
+        { label: '线下分享' },
+        { label: '线上分享' },
+      ]);
+
+      const res = await ask('投票有哪些选项');
+
+      expect(res.type).toBe('vote_options');
+      expect(res.answer).toContain('线下分享');
+      expect(res.answer).toContain('线上分享');
+    });
+  });
+
   describe('考勤问答', () => {
     it('最近一次签到的出勤统计（学生附带自己的状态）', async () => {
       prisma.class_members.findFirst.mockResolvedValue({ role_level: 'member' });
