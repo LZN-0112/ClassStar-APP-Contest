@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Target, User, ChevronRight, Check, CalendarClock, Clock } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import PageLayout from '@/components/layout/PageLayout';
 import BottomSheet from '@/components/ui/BottomSheet';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
@@ -73,9 +73,13 @@ function buildPresetDeadline(preset: DeadlinePreset): string {
 export default function PublishTask() {
   const navigate = useNavigate();
   const { taskId } = useParams<{ taskId: string }>();
+  const location = useLocation();
   const isEdit = !!taskId;
   const { user } = useCurrentUser();
   const isCommittee = user?.roleLevel === 'owner' || user?.roleLevel === 'admin';
+  // 从任务看板进入时传入 assignType=all，表示默认发布班级任务；其余入口默认仅自己（待办）
+  const entryAssignType = (location.state as { assignType?: TaskAssignType } | null)?.assignType;
+  const baseAssignTypeRef = useRef<TaskAssignType>('self');
   const [form, setForm] = useState({
     title: '',
     location: '',
@@ -97,6 +101,17 @@ export default function PublishTask() {
   useEffect(() => {
     if (user?.id) setOwnerId((prev) => prev || user.id);
   }, [user?.id]);
+
+  // 班委从任务看板进入时，任务对象默认选「全班成员」（只应用一次，避免覆盖用户手动切换）
+  const entryDefaultAppliedRef = useRef(false);
+  useEffect(() => {
+    if (entryDefaultAppliedRef.current || isEdit || !user) return;
+    entryDefaultAppliedRef.current = true;
+    if (isCommittee && entryAssignType === 'all') {
+      baseAssignTypeRef.current = 'all';
+      setAssignType('all');
+    }
+  }, [isEdit, user, isCommittee, entryAssignType]);
 
   // 加载班级成员，供负责人选择
   useEffect(() => {
@@ -157,7 +172,7 @@ export default function PublishTask() {
     form.location.trim() !== '' ||
     form.content.trim() !== '' ||
     (!!user?.id && ownerId !== user.id) ||
-    assignType !== 'self' ||
+    assignType !== baseAssignTypeRef.current ||
     deadlinePreset !== 'none' ||
     customDeadline !== '';
 

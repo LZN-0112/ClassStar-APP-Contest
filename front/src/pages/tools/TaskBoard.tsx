@@ -326,7 +326,7 @@ export default function TaskBoard() {
       right={
         <button
           type="button"
-          onClick={() => navigate('/publish-task')}
+          onClick={() => navigate('/publish-task', { state: { assignType: 'all' } })}
           className="flex h-[36px] w-[36px] items-center justify-center rounded-full border border-white/40 bg-[linear-gradient(150deg,#4D9BFF_0%,#0B66FF_58%,#0043BC_100%)] shadow-[0px_6px_16px_rgba(0,60,180,0.35)] active:scale-95"
         >
           <Plus className="h-[20px] w-[20px] text-white" strokeWidth={2.5} />
