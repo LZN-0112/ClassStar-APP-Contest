@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { RedisService } from '@/common/cache/redis.service';
 
-export type SmsScene = 'register' | 'wechat_bind';
+export type SmsScene = 'register' | 'wechat_bind' | 'reset_password';
 
 interface SmsCodeRecord {
   code: string;

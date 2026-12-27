@@ -47,6 +47,14 @@ describe('Auth 1.1.0 契约 (e2e)', () => {
   const clearRate = async (scene: string, email: string) => {
     await cache.del(`email:rate:${scene}:${email}`);
   };
+  /** 直接写入缓存，等价于「该手机号刚刚收到短信验证码」 */
+  const seedSmsCode = async (scene: string, targetPhone: string, code: string) => {
+    await cache.set(
+      `sms:code:${scene}:${targetPhone}`,
+      JSON.stringify({ code, attempts: 0 }),
+      300,
+    );
+  };
 
   beforeAll(async () => {
     app = await createE2eApp();
@@ -70,6 +78,8 @@ describe('Auth 1.1.0 契约 (e2e)', () => {
     } finally {
       await cache.del(`email:code:register:${regEmail}`);
       await cache.del(`email:code:reset_password:${resetEmail}`);
+      await cache.del(`sms:code:reset_password:${phone}`);
+      await cache.del(`sms:rate:reset_password:${phone}`);
     }
     await app.close();
   });
@@ -266,73 +276,75 @@ describe('Auth 1.1.0 契约 (e2e)', () => {
     });
   });
 
-  // ========== D. 重置密码（旧密码 + 邮箱验证码双重校验）==========
+  // ========== D. 重置密码（短信验证码两步流程：先验身份，再设新密码）==========
   describe(`POST ${API_PREFIX}/auth/reset-password`, () => {
-    it('D1. 对未注册邮箱发码返回 404 该邮箱未注册', async () => {
+    let resetToken = '';
+
+    it('D1. 未注册手机号发码返回 404 该手机号未注册', async () => {
       const res = await request(server)
         .post(`${API_PREFIX}/auth/reset-password/send-code`)
-        .send({ email: `nobody-${stamp}@banwuxing.test` })
+        .send({ phone: '139' + String(stamp + 1).slice(-8) })
         .expect(404);
       expect(res.body).toMatchObject({ code: 4040, data: null });
-      expect(res.body.message).toContain('该邮箱未注册');
+      expect(res.body.message).toContain('该手机号未注册');
     });
 
-    it('D2. 缺旧密码时按新契约拦截 400', async () => {
+    it('D2. 短信验证码错误时校验失败返回 400', async () => {
+      await seedSmsCode('reset_password', phone, '998877');
       const res = await request(server)
-        .post(`${API_PREFIX}/auth/reset-password`)
-        .send({ email: regEmail, emailCode: '246810', newPassword, confirmPassword: newPassword })
-        .expect(400);
-      expect(res.body).toMatchObject({ code: 4000 });
-    });
-
-    it('D3. 验证码错误返回 400', async () => {
-      await seedCode('reset_password', regEmail, '998877');
-      const res = await request(server)
-        .post(`${API_PREFIX}/auth/reset-password`)
-        .send({
-          email: regEmail,
-          emailCode: '111111',
-          oldPassword: password,
-          newPassword,
-          confirmPassword: newPassword,
-        })
+        .post(`${API_PREFIX}/auth/reset-password/verify-code`)
+        .send({ phone, code: '111111' })
         .expect(400);
       expect(res.body).toMatchObject({ code: 4000 });
       expect(res.body.message).toContain('验证码');
     });
 
-    it('D4. 旧密码错误返回 401 旧密码错误', async () => {
-      await seedCode('reset_password', regEmail, '556677');
+    it('D3. 短信验证码正确返回重置凭证 resetToken', async () => {
+      await seedSmsCode('reset_password', phone, '135790');
       const res = await request(server)
-        .post(`${API_PREFIX}/auth/reset-password`)
-        .send({
-          email: regEmail,
-          emailCode: '556677',
-          oldPassword: 'WrongOld123',
-          newPassword,
-          confirmPassword: newPassword,
-        })
-        .expect(401);
-      expect(res.body).toMatchObject({ code: 4010 });
-      expect(res.body.message).toContain('旧密码错误');
+        .post(`${API_PREFIX}/auth/reset-password/verify-code`)
+        .send({ phone, code: '135790' })
+        .expect(201);
+      expect(res.body.code).toBe(0);
+      expect(typeof res.body.data.resetToken).toBe('string');
+      resetToken = res.body.data.resetToken;
     });
 
-    it('D5. 旧密码与验证码均正确时重置成功', async () => {
-      await seedCode('reset_password', regEmail, '135790');
+    it('D4. 缺少/伪造重置凭证时拒绝重置 400', async () => {
       const res = await request(server)
         .post(`${API_PREFIX}/auth/reset-password`)
-        .send({
-          email: regEmail,
-          emailCode: '135790',
-          oldPassword: password,
-          newPassword,
-          confirmPassword: newPassword,
-        })
+        .send({ resetToken: 'invalid-token', newPassword, confirmPassword: newPassword })
+        .expect(400);
+      expect(res.body).toMatchObject({ code: 4000 });
+      expect(res.body.message).toContain('重置凭证');
+    });
+
+    it('D5. 两次输入的新密码不一致返回 400', async () => {
+      const res = await request(server)
+        .post(`${API_PREFIX}/auth/reset-password`)
+        .send({ resetToken, newPassword, confirmPassword: 'Other5678' })
+        .expect(400);
+      expect(res.body).toMatchObject({ code: 4000 });
+    });
+
+    it('D6. 新密码不能与旧密码相同', async () => {
+      const res = await request(server)
+        .post(`${API_PREFIX}/auth/reset-password`)
+        .send({ resetToken, newPassword: password, confirmPassword: password })
+        .expect(400);
+      expect(res.body).toMatchObject({ code: 4000 });
+      expect(res.body.message).toContain('新密码不能与旧密码相同');
+    });
+
+    it('D7. 有效凭证设置新密码成功', async () => {
+      const res = await request(server)
+        .post(`${API_PREFIX}/auth/reset-password`)
+        .send({ resetToken, newPassword, confirmPassword: newPassword })
         .expect(201);
       expect(res.body.code).toBe(0);
     });
 
-    it('D6. 重置后新密码可登录，旧密码失效', async () => {
+    it('D8. 重置后新密码可登录，旧密码失效', async () => {
       const ok = await request(server)
         .post(`${API_PREFIX}/auth/login`)
         .send({ account: regEmail, loginType: 'password', password: newPassword })

@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { GradientWave } from '@/components/ui/gradient-wave';
+import PasswordToggleButton from '@/components/ui/PasswordToggleButton';
+import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^1[3-9]\d{9}$/;
@@ -11,6 +13,7 @@ const PASSWORD_REGEX = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d@$!%*#?&]{8,20}$/;
 
 export default function Register() {
   const navigate = useNavigate();
+  useStatusBarStyle(false);
   /** 注册分两步：1 账号信息（手机号/邮箱/验证码），2 设置资料（姓名/密码） */
   const [step, setStep] = useState<1 | 2>(1);
   const [realName, setRealName] = useState('');
@@ -104,7 +107,7 @@ export default function Register() {
       setStep(1);
       return;
     }
-    navigate('/login');
+    navigate('/login', { replace: true });
   };
 
   const handleRegister = async () => {
@@ -124,7 +127,7 @@ export default function Register() {
         confirmPassword,
       });
       toast.success('注册成功，请登录');
-      navigate('/login');
+      navigate('/login', { replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '注册失败，请检查信息后重试');
     } finally {
@@ -133,9 +136,12 @@ export default function Register() {
   };
 
   return (
-    <PhoneFrame className="bg-white">
-      {/* 动态波浪背景层：铺满整个手机壳/全屏 */}
-      <GradientWave colors={['#7dd3fc', '#ffffff', '#bfdbfe', '#ffffff', '#93c5fd', '#ffffff']} />
+    <PhoneFrame
+      className="bg-white"
+      background={
+        <GradientWave colors={['#7dd3fc', '#ffffff', '#bfdbfe', '#ffffff', '#93c5fd', '#ffffff']} />
+      }
+    >
       <div
         data-pencil-name="Status Bar"
         className="box-border relative z-[1] flex h-[62px] w-full shrink-0 flex-row items-center justify-between gap-0 bg-[#FFFFFF] p-[12px_24px_0px_24px]"
@@ -166,13 +172,13 @@ export default function Register() {
       </div>
       <div
         data-pencil-name="Register Content"
-        className="relative z-[1] box-border w-full flex-1 overflow-y-auto"
+        className="relative z-[1] box-border flex w-full flex-1 flex-col px-4 pb-[calc(var(--safe-bottom,0px)+16px)]"
       >
         {/* 返回按钮：第二步返回上一步，第一步返回登录页 */}
         <button
           type="button"
           onClick={handleBack}
-          className="box-border absolute left-[16px] top-[12px] z-[10] flex h-10 w-10 items-center justify-center text-[#1A1A1A] transition-opacity active:opacity-70"
+          className="box-border mt-3 flex h-10 w-10 shrink-0 items-center justify-center text-[#1A1A1A] transition-opacity active:opacity-70"
           aria-label={step === 2 ? '上一步' : '返回'}
         >
           <svg
@@ -188,23 +194,27 @@ export default function Register() {
           </svg>
         </button>
 
-        <div
-          data-pencil-name="Subtitle"
-          className="box-border absolute left-[16px] top-[219px] z-[7] text-left font-body text-[14px]/[normal] font-normal text-[#4B5563] [white-space:nowrap]"
-        >
-          {step === 1 ? '先验证手机号和邮箱' : '最后设置姓名和登录密码'}
-        </div>
+        {/* 顶部弹性留白：正常机型把标题放在屏幕上部约 1/5 处，小屏/键盘弹起时自动压缩 */}
+        <div aria-hidden className="min-h-[16px] flex-[11.4] shrink-0" />
         <div
           data-pencil-name="Title"
-          className="box-border absolute left-[16px] top-[166.898px] z-[8] text-left font-heading text-[36px]/[normal] font-bold text-[#1A1A1A] [white-space:nowrap]"
+          className="box-border shrink-0 text-left font-heading text-[36px]/[normal] font-bold text-[#1A1A1A] [white-space:nowrap]"
         >
           注册账号
         </div>
+        <div
+          data-pencil-name="Subtitle"
+          className="box-border mt-2 shrink-0 text-left font-body text-[14px]/[normal] font-normal text-[#4B5563] [white-space:nowrap]"
+        >
+          {step === 1 ? '先验证手机号和邮箱' : '最后设置姓名和登录密码'}
+        </div>
 
-        {/* 表单区：两步内容各占一屏，避免页面过长 */}
+        <div aria-hidden className="min-h-[12px] flex-[3.2] shrink-0" />
+
+        {/* 表单区：两步内容共用同一容器切换，不再嵌套滚动 */}
         <div
           data-pencil-name="Register Form"
-          className="box-border absolute left-[16px] right-[16px] top-[270px] z-[9] flex flex-col gap-[12px] pb-[24px]"
+          className="box-border flex w-full shrink-0 flex-col gap-[12px]"
         >
           {/* 步骤指示 */}
           <div
@@ -348,33 +358,11 @@ export default function Register() {
                   placeholder="请输入密码"
                   className="box-border h-full flex-1 bg-transparent text-left font-body text-[14px]/[normal] font-normal text-[#1A1A1A] placeholder:text-[#9CA3AF] outline-none"
                 />
-                <div
-                  data-pencil-name="Eye Button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  className="box-border flex h-[44px] w-[44px] shrink-0 cursor-pointer flex-row items-center justify-center rounded-full bg-[#00000000]"
-                >
-                  <svg
-                    data-pencil-name="Eye Icon"
-                    viewBox="0 0 24 24"
-                    preserveAspectRatio="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                    className="box-border h-[24px] w-[24px] shrink-0 overflow-visible"
-                  >
-                    <path
-                      d="M10 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0m11 0q-3.6 6-9 6t-9-6q3.6-6 9-6t9 6"
-                      fill="#00000000"
-                    ></path>
-                    <path
-                      d="M10 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0m11 0q-3.6 6-9 6t-9-6q3.6-6 9-6t9 6"
-                      fill="none"
-                      stroke="#4B5563"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      vectorEffect="non-scaling-stroke"
-                    ></path>
-                  </svg>
-                </div>
+                <PasswordToggleButton
+                  visible={showPassword}
+                  onToggle={() => setShowPassword((v) => !v)}
+                  label="密码"
+                />
               </div>
 
               {/* 确认密码 */}
@@ -390,33 +378,11 @@ export default function Register() {
                   placeholder="请再次输入密码"
                   className="box-border h-full flex-1 bg-transparent text-left font-body text-[14px]/[normal] font-normal text-[#1A1A1A] placeholder:text-[#9CA3AF] outline-none"
                 />
-                <div
-                  data-pencil-name="Eye Button"
-                  onClick={() => setShowConfirmPassword((v) => !v)}
-                  className="box-border flex h-[44px] w-[44px] shrink-0 cursor-pointer flex-row items-center justify-center rounded-full bg-[#00000000]"
-                >
-                  <svg
-                    data-pencil-name="Eye Icon"
-                    viewBox="0 0 24 24"
-                    preserveAspectRatio="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                    className="box-border h-[24px] w-[24px] shrink-0 overflow-visible"
-                  >
-                    <path
-                      d="M10 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0m11 0q-3.6 6-9 6t-9-6q3.6-6 9-6t9 6"
-                      fill="#00000000"
-                    ></path>
-                    <path
-                      d="M10 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0m11 0q-3.6 6-9 6t-9-6q3.6-6 9-6t9 6"
-                      fill="none"
-                      stroke="#4B5563"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      vectorEffect="non-scaling-stroke"
-                    ></path>
-                  </svg>
-                </div>
+                <PasswordToggleButton
+                  visible={showConfirmPassword}
+                  onToggle={() => setShowConfirmPassword((v) => !v)}
+                  label="确认密码"
+                />
               </div>
 
               {/* 注册按钮 */}
@@ -449,7 +415,7 @@ export default function Register() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigate('/login')}
+                  onClick={() => navigate('/login', { replace: true })}
                   className="text-[13px] text-[#4B5563]"
                 >
                   已有账号？
@@ -458,11 +424,15 @@ export default function Register() {
               </div>
             </>
           )}
+        </div>
 
-          <div
-            data-pencil-name="Agreement"
-            className="box-border flex flex-row items-center justify-center gap-[8px]"
-          >
+        {/* 下部弹性留白：协议区固定在底部安全区上方 */}
+        <div aria-hidden className="min-h-[16px] flex-[18.2] shrink-0" />
+
+        <div
+          data-pencil-name="Agreement"
+          className="box-border flex shrink-0 flex-row items-center justify-center gap-[8px]"
+        >
             <div
               onClick={() => setAgreed((v) => !v)}
               className="box-border flex h-[16px] w-[16px] shrink-0 cursor-pointer items-center justify-center rounded-[3px]"
@@ -500,7 +470,6 @@ export default function Register() {
                 《隐私政策》
               </span>
             </span>
-          </div>
         </div>
       </div>
     </PhoneFrame>

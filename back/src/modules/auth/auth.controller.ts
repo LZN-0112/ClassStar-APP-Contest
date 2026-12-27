@@ -28,6 +28,7 @@ import {
   LoginDto,
   ResetPasswordDto,
   SendResetPasswordCodeDto,
+  VerifyResetCodeDto,
   ChangePasswordDto,
   RefreshTokenDto,
   UpdateStudentIdDto,
@@ -169,15 +170,23 @@ export class AuthController {
   @Public()
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('reset-password/send-code')
-  @ApiOperation({ summary: '发送重置密码邮箱验证码（发送到输入的邮箱）' })
+  @ApiOperation({ summary: '发送重置密码短信验证码（发送到注册手机号）' })
   sendResetPasswordCode(@Body() dto: SendResetPasswordCodeDto) {
-    return this.authService.sendResetPasswordCode(dto.email);
+    return this.authService.sendResetPasswordCode(dto.phone);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('reset-password/verify-code')
+  @ApiOperation({ summary: '校验重置密码短信验证码，签发重置凭证' })
+  verifyResetPasswordCode(@Body() dto: VerifyResetCodeDto) {
+    return this.authService.verifyResetPasswordCode(dto.phone, dto.code);
   }
 
   @Public()
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('reset-password')
-  @ApiOperation({ summary: '重置密码（旧密码 + 邮箱验证码双重验证）' })
+  @ApiOperation({ summary: '重置密码（短信验证身份后设置新密码）' })
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto);
   }

@@ -22,12 +22,14 @@ export class SendSmsCodeDto {
   @Matches(PHONE_REGEX, { message: '手机号格式不正确，需为 11 位手机号' })
   phone: string;
 
-  @ApiProperty({ description: '使用场景：register 注册 / wechat_bind 微信绑定手机号' })
-  @IsNotEmpty({ message: '使用场景不能为空' })
-  @IsIn(['register', 'wechat_bind'], {
-    message: '使用场景只能是 register 或 wechat_bind',
+  @ApiProperty({
+    description: '使用场景：register 注册 / wechat_bind 微信绑定手机号 / reset_password 重置密码',
   })
-  scene: 'register' | 'wechat_bind';
+  @IsNotEmpty({ message: '使用场景不能为空' })
+  @IsIn(['register', 'wechat_bind', 'reset_password'], {
+    message: '使用场景只能是 register、wechat_bind 或 reset_password',
+  })
+  scene: 'register' | 'wechat_bind' | 'reset_password';
 }
 
 export class SendEmailCodeDto {
@@ -154,30 +156,34 @@ export class LoginDto {
 }
 
 export class SendResetPasswordCodeDto {
-  @ApiProperty({ description: '注册邮箱（验证码将发送到该邮箱）' })
-  @IsNotEmpty({ message: '邮箱不能为空' })
-  @IsString({ message: '邮箱必须为字符串' })
-  @Matches(EMAIL_REGEX, { message: '邮箱格式不正确' })
-  email: string;
+  @ApiProperty({ description: '注册手机号（验证码将通过短信发送到该手机号）' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsNotEmpty({ message: '手机号不能为空' })
+  @IsString({ message: '手机号必须为字符串' })
+  @Matches(PHONE_REGEX, { message: '手机号格式不正确，需为 11 位手机号' })
+  phone: string;
+}
+
+export class VerifyResetCodeDto {
+  @ApiProperty({ description: '注册手机号' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsNotEmpty({ message: '手机号不能为空' })
+  @IsString({ message: '手机号必须为字符串' })
+  @Matches(PHONE_REGEX, { message: '手机号格式不正确，需为 11 位手机号' })
+  phone: string;
+
+  @ApiProperty({ description: '手机收到的短信验证码' })
+  @IsNotEmpty({ message: '短信验证码不能为空' })
+  @IsString({ message: '短信验证码必须为字符串' })
+  @Matches(/^\d{6}$/, { message: '短信验证码为 6 位数字' })
+  code: string;
 }
 
 export class ResetPasswordDto {
-  @ApiProperty({ description: '注册邮箱' })
-  @IsNotEmpty({ message: '邮箱不能为空' })
-  @IsString({ message: '邮箱必须为字符串' })
-  @Matches(EMAIL_REGEX, { message: '邮箱格式不正确' })
-  email: string;
-
-  @ApiProperty({ description: '绑定邮箱收到的验证码' })
-  @IsNotEmpty({ message: '邮箱验证码不能为空' })
-  @IsString({ message: '邮箱验证码必须为字符串' })
-  @Matches(/^\d{6}$/, { message: '邮箱验证码为 6 位数字' })
-  emailCode: string;
-
-  @ApiProperty({ description: '旧密码' })
-  @IsNotEmpty({ message: '旧密码不能为空' })
-  @IsString({ message: '旧密码必须为字符串' })
-  oldPassword: string;
+  @ApiProperty({ description: '验证短信验证码后获得的重置凭证' })
+  @IsNotEmpty({ message: '重置凭证不能为空' })
+  @IsString({ message: '重置凭证必须为字符串' })
+  resetToken: string;
 
   @ApiProperty({ description: '新密码' })
   @IsNotEmpty({ message: '新密码不能为空' })

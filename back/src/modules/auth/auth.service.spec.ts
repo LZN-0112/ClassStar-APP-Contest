@@ -26,6 +26,8 @@ describe('AuthService', () => {
     refresh_tokens: {
       create: jest.fn(),
       deleteMany: jest.fn(),
+      findUnique: jest.fn(),
+      findMany: jest.fn(),
     },
     class_members: {
       findFirst: jest.fn(),
@@ -169,64 +171,95 @@ describe('AuthService', () => {
     });
   });
 
+  describe('verifyResetPasswordCode', () => {
+    it('should reject unregistered phone', async () => {
+      prisma.users.findUnique.mockResolvedValue(null);
+      await expect(service.verifyResetPasswordCode('13800138000', '123456')).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockSmsCodeService.verify).not.toHaveBeenCalled();
+      expect(mockJwtService.sign).not.toHaveBeenCalled();
+    });
+
+    it('should reject wrong sms code without issuing reset token', async () => {
+      prisma.users.findUnique.mockResolvedValue({ id: '1' });
+      mockSmsCodeService.verify.mockRejectedValueOnce(new BadRequestException('验证码错误'));
+
+      await expect(service.verifyResetPasswordCode('13800138000', '111111')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockJwtService.sign).not.toHaveBeenCalled();
+    });
+
+    it('should verify sms code and issue reset token', async () => {
+      prisma.users.findUnique.mockResolvedValue({ id: '1' });
+
+      const res = await service.verifyResetPasswordCode(' 13800138000 ', '123456');
+
+      expect(mockSmsCodeService.verify).toHaveBeenCalledWith(
+        '13800138000',
+        'reset_password',
+        '123456',
+      );
+      expect(mockJwtService.sign).toHaveBeenCalledWith(
+        { purpose: 'reset-password', sub: '1' },
+        expect.objectContaining({ secret: 'secret:reset-password', expiresIn: '10m' }),
+      );
+      expect(res).toEqual({ resetToken: 'token' });
+    });
+  });
+
   describe('resetPassword', () => {
     const dto: ResetPasswordDto = {
-      email: 'ZhangSan@Example.com',
-      emailCode: '123456',
-      oldPassword: 'OldPass123',
+      resetToken: 'reset-token',
       newPassword: 'NewPass123',
       confirmPassword: 'NewPass123',
     };
 
-    const email = 'zhangsan@example.com';
+    it('should reject invalid reset token', async () => {
+      mockJwtService.verify.mockImplementation(() => {
+        throw new Error('bad token');
+      });
+      await expect(service.resetPassword(dto)).rejects.toThrow(BadRequestException);
+      expect(prisma.users.findUnique).not.toHaveBeenCalled();
+    });
 
-    it('should reject unregistered email', async () => {
+    it('should reject token with wrong purpose', async () => {
+      mockJwtService.verify.mockReturnValue({ sub: '1', purpose: 'wechat-bind' });
+      await expect(service.resetPassword(dto)).rejects.toThrow(BadRequestException);
+      expect(prisma.users.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('should reject missing user', async () => {
+      mockJwtService.verify.mockReturnValue({ sub: '1', purpose: 'reset-password' });
       prisma.users.findUnique.mockResolvedValue(null);
       await expect(service.resetPassword(dto)).rejects.toThrow(NotFoundException);
     });
 
-    it('should reject wrong old password without consuming email code', async () => {
-      prisma.users.findUnique.mockResolvedValue({
-        id: '1',
-        password_hash: 'hash',
-      });
-      (bcrypt.compare as jest.Mock).mockResolvedValue(false);
-      await expect(service.resetPassword(dto)).rejects.toThrow(UnauthorizedException);
-      expect(mockEmailCodeService.verify).not.toHaveBeenCalled();
-      expect(prisma.users.update).not.toHaveBeenCalled();
-    });
-
-    it('should reject wrong email code', async () => {
-      prisma.users.findUnique.mockResolvedValue({
-        id: '1',
-        password_hash: 'hash',
-      });
+    it('should reject new password equal to old password', async () => {
+      mockJwtService.verify.mockReturnValue({ sub: '1', purpose: 'reset-password' });
+      prisma.users.findUnique.mockResolvedValue({ id: '1', password_hash: 'hash' });
       (bcrypt.compare as jest.Mock).mockResolvedValue(true);
-      mockEmailCodeService.verify.mockRejectedValueOnce(new BadRequestException('验证码错误'));
 
       await expect(service.resetPassword(dto)).rejects.toThrow(BadRequestException);
       expect(prisma.users.update).not.toHaveBeenCalled();
     });
 
-    it('should reset password when old password and email code both valid', async () => {
-      prisma.users.findUnique.mockResolvedValue({
-        id: '1',
-        password_hash: 'hash',
-      });
-      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+    it('should reset password with valid reset token', async () => {
+      mockJwtService.verify.mockReturnValue({ sub: '1', purpose: 'reset-password' });
+      prisma.users.findUnique.mockResolvedValue({ id: '1', password_hash: 'hash' });
+      (bcrypt.compare as jest.Mock).mockResolvedValue(false);
       (bcrypt.hash as jest.Mock).mockResolvedValue('hashed');
       prisma.users.update.mockResolvedValue({});
       prisma.refresh_tokens.deleteMany.mockResolvedValue({ count: 2 });
 
       await expect(service.resetPassword(dto)).resolves.toBeNull();
 
+      expect(mockJwtService.verify).toHaveBeenCalledWith('reset-token', {
+        secret: 'secret:reset-password',
+      });
       expect(prisma.users.findUnique).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { email } }),
-      );
-      expect(mockEmailCodeService.verify).toHaveBeenCalledWith(
-        email,
-        'reset_password',
-        '123456',
+        expect.objectContaining({ where: { id: '1' } }),
       );
       expect(prisma.users.update).toHaveBeenCalled();
       expect(prisma.refresh_tokens.deleteMany).toHaveBeenCalledWith({
@@ -235,28 +268,100 @@ describe('AuthService', () => {
     });
   });
 
-  describe('sendResetPasswordCode', () => {
-    it('should reject unregistered email', async () => {
+  describe('refresh', () => {
+    const dto = { refreshToken: 'refresh-old' };
+
+    it('should reject when session record was revoked (e.g. after change-password)', async () => {
+      mockJwtService.verify.mockReturnValue({ sub: '1' });
+      prisma.refresh_tokens.findUnique.mockResolvedValue(null);
+      prisma.refresh_tokens.findMany.mockResolvedValue([]);
+
+      await expect(service.refresh(dto)).rejects.toThrow(UnauthorizedException);
+      expect(mockJwtService.sign).not.toHaveBeenCalled();
+    });
+
+    it('should reject when session record is expired or revoked', async () => {
+      mockJwtService.verify.mockReturnValue({ sub: '1' });
+      prisma.refresh_tokens.findUnique.mockResolvedValue({
+        id: 'r1',
+        user_id: '1',
+        revoked_at: new Date(),
+        expires_at: new Date(Date.now() + 3600_000),
+        users: { status: true },
+      });
+      prisma.refresh_tokens.findMany.mockResolvedValue([]);
+
+      await expect(service.refresh(dto)).rejects.toThrow(UnauthorizedException);
+      expect(mockJwtService.sign).not.toHaveBeenCalled();
+    });
+
+    it('should issue access token when session record is valid', async () => {
+      mockJwtService.verify.mockReturnValue({ sub: '1' });
+      prisma.refresh_tokens.findUnique.mockResolvedValue({
+        id: 'r1',
+        user_id: '1',
+        revoked_at: null,
+        expires_at: new Date(Date.now() + 3600_000),
+        users: { status: true },
+      });
+
+      const res = await service.refresh(dto);
+
+      expect(res).toEqual({ accessToken: 'token', expiresIn: 7200 });
+      expect(prisma.refresh_tokens.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { token_hash: expect.any(String) } }),
+      );
+    });
+
+    it('should still accept legacy bcrypt-hashed sessions', async () => {
+      mockJwtService.verify.mockReturnValue({ sub: '1' });
+      prisma.refresh_tokens.findUnique.mockResolvedValue(null);
+      prisma.refresh_tokens.findMany.mockResolvedValue([
+        {
+          id: 'r2',
+          user_id: '1',
+          revoked_at: null,
+          expires_at: new Date(Date.now() + 3600_000),
+          token_hash: 'legacy-bcrypt-hash',
+          users: { status: true },
+        },
+      ]);
+      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+
+      const res = await service.refresh(dto);
+
+      expect(res.accessToken).toBe('token');
+      expect(bcrypt.compare).toHaveBeenCalledWith('refresh-old', 'legacy-bcrypt-hash');
+    });
+    describe('sendResetPasswordCode', () => {
+    it('should reject unregistered phone', async () => {
       prisma.users.findUnique.mockResolvedValue(null);
-      await expect(service.sendResetPasswordCode('nobody@example.com')).rejects.toThrow(
+      await expect(service.sendResetPasswordCode('13800138000')).rejects.toThrow(
         NotFoundException,
       );
-      expect(mockEmailCodeService.send).not.toHaveBeenCalled();
+      expect(mockSmsCodeService.send).not.toHaveBeenCalled();
     });
 
-    it('should send reset_password code to the input email and mask it', async () => {
-      prisma.users.findUnique.mockResolvedValue({ email: 'zhangsan@qq.com' });
-      mockEmailCodeService.send.mockResolvedValue({ sent: true, expiresIn: 300 });
-      mockEmailCodeService.maskEmail.mockReturnValue('zh***@qq.com');
+    it('should send reset_password sms to the input phone and mask it', async () => {
+      prisma.users.findUnique.mockResolvedValue({ id: '1' });
+      mockSmsCodeService.send.mockResolvedValue({
+        sent: true,
+        expiresIn: 300,
+        devCode: '123456',
+      });
 
-      const res = await service.sendResetPasswordCode(' ZhangSan@QQ.com ');
+      const res = await service.sendResetPasswordCode(' 13800138000 ');
 
-      expect(mockEmailCodeService.send).toHaveBeenCalledWith(
-        'zhangsan@qq.com',
-        'reset_password',
-      );
-      expect(res).toEqual({ sent: true, expiresIn: 300, email: 'zh***@qq.com' });
+      expect(mockSmsCodeService.send).toHaveBeenCalledWith('13800138000', 'reset_password');
+      expect(res).toEqual({
+        sent: true,
+        expiresIn: 300,
+        devCode: '123456',
+        phone: '138****8000',
+      });
     });
   });
+
+});
 
 });

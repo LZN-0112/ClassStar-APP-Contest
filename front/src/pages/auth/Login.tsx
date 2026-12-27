@@ -6,9 +6,12 @@ import { api } from '@/lib/api';
 import { requestWechatAuthCode } from '@/lib/wechat';
 import { syncPushRegistration } from '@/lib/push';
 import { GradientWave } from '@/components/ui/gradient-wave';
+import PasswordToggleButton from '@/components/ui/PasswordToggleButton';
+import { useStatusBarStyle } from '@/hooks/useStatusBarStyle';
 
 export default function Login() {
   const navigate = useNavigate();
+  useStatusBarStyle(false);
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -101,9 +104,12 @@ export default function Login() {
   };
 
   return (
-    <PhoneFrame className="bg-white">
-      {/* 动态波浪背景层：铺满整个手机壳/全屏 */}
-      <GradientWave colors={['#7dd3fc', '#ffffff', '#bfdbfe', '#ffffff', '#93c5fd', '#ffffff']} />
+    <PhoneFrame
+      className="bg-white"
+      background={
+        <GradientWave colors={['#7dd3fc', '#ffffff', '#bfdbfe', '#ffffff', '#93c5fd', '#ffffff']} />
+      }
+    >
       <div
         data-pencil-name="Status Bar"
         className="box-border relative z-[1] flex h-[62px] w-full shrink-0 flex-row items-center justify-between gap-0 bg-[#FFFFFF] p-[12px_24px_0px_24px]"
@@ -132,23 +138,30 @@ export default function Login() {
           </div>
         </div>
       </div>
-      <div data-pencil-name="Login Content" className="relative box-border h-[782px] w-full shrink-0">
+      <div
+        data-pencil-name="Login Content"
+        className="relative z-[1] box-border flex w-full flex-1 flex-col px-4 pb-[calc(var(--safe-bottom,0px)+16px)]"
+      >
+        {/* 顶部弹性留白：正常机型把标题放在屏幕上部约 1/5 处，小屏/键盘弹起时自动压缩 */}
+        <div aria-hidden className="min-h-[24px] flex-[1.25] shrink-0" />
         <div
           data-pencil-name="Title"
-          className="box-border absolute left-[16px] top-[166.207px] z-0 text-left font-heading text-[36px]/[normal] font-bold text-[#1A1A1A] [white-space:nowrap]"
+          className="box-border shrink-0 text-left font-heading text-[36px]/[normal] font-bold text-[#1A1A1A] [white-space:nowrap]"
         >
           欢迎回来
         </div>
         <div
           data-pencil-name="Subtitle"
-          className="box-border absolute left-[16px] top-[219.461px] z-[1] text-left font-body text-[14px]/[normal] font-normal text-[#4B5563] [white-space:nowrap]"
+          className="box-border mt-2 shrink-0 text-left font-body text-[14px]/[normal] font-normal text-[#4B5563] [white-space:nowrap]"
         >
           登录后继续管理班级事务
         </div>
 
+        <div aria-hidden className="min-h-[14px] flex-[0.25] shrink-0" />
+
         <div
           data-pencil-name="Account Input"
-          className="box-border absolute left-[16px] right-[16px] top-[270px] z-[9] flex h-[56px] flex-col items-start justify-center gap-2 rounded-lg border-[1px_solid_#E5E7EB] bg-[#FFFFFF] p-[0px_16px] [box-shadow:0px_2px_8px_0px_#0000000D]"
+          className="box-border flex h-[56px] w-full shrink-0 flex-col items-start justify-center gap-2 rounded-lg border-[1px_solid_#E5E7EB] bg-[#FFFFFF] p-[0px_16px] [box-shadow:0px_2px_8px_0px_#0000000D]"
         >
           <input
             type="text"
@@ -162,7 +175,7 @@ export default function Login() {
 
         <div
           data-pencil-name="Password Input"
-          className="box-border absolute left-[16px] right-[16px] top-[340px] z-[3] flex h-[56px] flex-row items-center justify-between gap-2 rounded-lg border-[1px_solid_#E5E7EB] bg-[#FFFFFF] p-[0px_16px] [box-shadow:0px_2px_8px_0px_#0000000D]"
+          className="box-border mt-3.5 flex h-[56px] w-full shrink-0 flex-row items-center justify-between gap-2 rounded-lg border-[1px_solid_#E5E7EB] bg-[#FFFFFF] p-[0px_16px] [box-shadow:0px_2px_8px_0px_#0000000D]"
         >
           <input
             type={showPassword ? 'text' : 'password'}
@@ -173,38 +186,16 @@ export default function Login() {
             placeholder="请输入密码"
             className="box-border h-full flex-1 bg-transparent text-left font-body text-[14px]/[normal] font-normal text-[#1A1A1A] placeholder:text-[#9CA3AF] outline-none"
           />
-          <div
-            data-pencil-name="Eye Button"
-            onClick={() => setShowPassword((v) => !v)}
-            className="box-border flex h-[44px] w-[44px] shrink-0 cursor-pointer flex-row items-center justify-center rounded-full bg-[#00000000]"
-          >
-            <svg
-              data-pencil-name="Eye Icon"
-              viewBox="0 0 24 24"
-              preserveAspectRatio="none"
-              xmlns="http://www.w3.org/2000/svg"
-              className="box-border h-[24px] w-[24px] shrink-0 overflow-visible"
-            >
-              <path
-                d="M10 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0m11 0q-3.6 6-9 6t-9-6q3.6-6 9-6t9 6"
-                fill="#00000000"
-              ></path>
-              <path
-                d="M10 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0m11 0q-3.6 6-9 6t-9-6q3.6-6 9-6t9 6"
-                fill="none"
-                stroke="#4B5563"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-              ></path>
-            </svg>
-          </div>
+          <PasswordToggleButton
+            visible={showPassword}
+            onToggle={() => setShowPassword((v) => !v)}
+            label="登录密码"
+          />
         </div>
 
         <div
           data-pencil-name="Login Button"
-          className={`box-border absolute left-[16px] right-[16px] top-[420px] z-[4] flex h-[52px] flex-col items-center justify-center gap-2 rounded-lg p-[0px_16px] [box-shadow:0px_4px_16px_0px_#0000000D] ${
+          className={`box-border mt-3.5 flex h-[52px] w-full shrink-0 flex-col items-center justify-center gap-2 rounded-lg p-[0px_16px] [box-shadow:0px_4px_16px_0px_#0000000D] ${
             loading ? 'bg-[#93C5FD]' : 'bg-[#0062FF]'
           }`}
           onClick={handleLogin}
@@ -219,7 +210,7 @@ export default function Login() {
 
         <div
           data-pencil-name="Auth Links"
-          className="box-border absolute left-[16px] right-[16px] top-[480px] z-[5] flex h-[20px] flex-row items-center justify-between"
+          className="box-border mt-2 flex h-[20px] w-full shrink-0 flex-row items-center justify-between"
         >
           <button
             type="button"
@@ -238,15 +229,18 @@ export default function Login() {
           </button>
         </div>
 
+        {/* 中下部弹性留白：把第三方登录与协议区压到底部安全区上方 */}
+        <div aria-hidden className="min-h-[16px] flex-1 shrink-0" />
+
         <div
           data-pencil-name="Or"
-          className="box-border absolute left-[16px] right-[16px] top-[532px] z-[6] text-center font-caption text-[14px]/[normal] font-normal text-[#4B5563] [white-space:nowrap]"
+          className="box-border shrink-0 text-center font-caption text-[14px]/[normal] font-normal text-[#4B5563] [white-space:nowrap]"
         >
           或使用以下方式登录
         </div>
         <div
           data-pencil-name="Social Login"
-          className="box-border absolute left-[16px] right-[16px] top-[561px] z-[7] flex h-[80px] flex-row items-center justify-center gap-4"
+          className="box-border mt-2.5 flex h-[80px] w-full shrink-0 flex-row items-center justify-center gap-4"
         >
           <div
             data-pencil-name="WeChat Wrap"
@@ -280,7 +274,7 @@ export default function Login() {
         </div>
         <div
           data-pencil-name="Agreement"
-          className="box-border absolute left-[16px] right-[16px] top-[656px] z-[8] flex flex-row items-center justify-center gap-[8px]"
+          className="box-border mt-3 flex w-full shrink-0 flex-row items-center justify-center gap-[8px]"
         >
           <div
             onClick={() => setAgreed((v) => !v)}

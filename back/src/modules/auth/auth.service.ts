@@ -6,9 +6,11 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import * as bcrypt from 'bcryptjs';
+import { createHash } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
+import { comparePassword, hashPassword } from '../../common/crypto/bcrypt-pool';
 import { PrismaService } from '../../common/database/prisma.service';
+import { safeMediaUrl } from '@/common/utils/media-url.util';
 import { SmsCodeService } from './sms-code.service';
 import { EmailCodeService } from './email-code.service';
 import {
@@ -71,7 +73,7 @@ export class AuthService {
     await this.emailCodeService.verify(email, 'register', dto.code);
 
     const userId = uuidv4();
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await hashPassword(password, 10);
 
     await this.prisma.users.create({
       data: {
@@ -104,7 +106,7 @@ export class AuthService {
     }
 
     if (loginType === 'password') {
-      const valid = await bcrypt.compare(password, user.password_hash);
+      const valid = await comparePassword(password, user.password_hash);
       if (!valid) {
         throw new UnauthorizedException('账号或密码错误');
       }
@@ -176,7 +178,7 @@ export class AuthService {
     });
 
     if (existing) {
-      const valid = await bcrypt.compare(dto.password, existing.password_hash);
+      const valid = await comparePassword(dto.password, existing.password_hash);
       if (!valid) {
         throw new UnauthorizedException(
           '该手机号已注册，请输入正确的登录密码完成绑定',
@@ -218,7 +220,7 @@ export class AuthService {
     await this.emailCodeService.verify(dto.email, 'bind_email', dto.code);
 
     const userId = uuidv4();
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const passwordHash = await hashPassword(dto.password, 10);
     try {
       await this.prisma.users.create({
         data: {
@@ -439,68 +441,161 @@ export class AuthService {
     }
   }
 
+  /** refreshToken 为高熵随机 JWT，用 SHA-256 指纹存储与快速校验（历史 bcrypt 哈希会话仍兼容比对） */
+  private hashRefreshToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+  }
+
   async refresh(dto: RefreshTokenDto) {
     const { refreshToken } = dto;
+    let payload: any;
     try {
-      const payload = this.jwtService.verify(refreshToken, {
+      payload = this.jwtService.verify(refreshToken, {
         secret: this.configService.get('JWT_REFRESH_SECRET'),
       });
-      const accessToken = this.jwtService.sign(
-        { sub: payload.sub },
-        {
-          secret: this.configService.get('JWT_SECRET'),
-          expiresIn: this.configService.get('JWT_ACCESS_EXPIRES_IN') || '2h',
-        },
-      );
-      return { accessToken, expiresIn: 7200 };
     } catch {
       throw new UnauthorizedException('RefreshToken 无效或已过期');
     }
+    if (!payload?.sub) {
+      throw new UnauthorizedException('RefreshToken 无效或已过期');
+    }
+
+    // 必须命中服务端会话记录：改密 / 重置密码 / 注销会删除记录，旧 refreshToken 立即失效
+    const now = new Date();
+    const select = {
+      id: true,
+      user_id: true,
+      revoked_at: true,
+      expires_at: true,
+      users: { select: { status: true } },
+    };
+    let record: { id: string; user_id: string; revoked_at: Date | null; expires_at: Date; users?: { status: boolean | null } | null } | null =
+      await this.prisma.refresh_tokens.findUnique({
+        where: { token_hash: this.hashRefreshToken(refreshToken) },
+        select,
+      });
+    if (
+      record &&
+      (record.user_id !== payload.sub || record.revoked_at || record.expires_at.getTime() <= now.getTime())
+    ) {
+      record = null;
+    }
+    if (!record) {
+      // 兼容升级前签发的 bcrypt 哈希会话
+      const legacy = await this.prisma.refresh_tokens.findMany({
+        where: {
+          user_id: payload.sub,
+          revoked_at: null,
+          expires_at: { gt: now },
+          token_hash: { startsWith: '$2' },
+        },
+        orderBy: { created_at: 'desc' },
+        take: 10,
+        select: { id: true, user_id: true, revoked_at: true, expires_at: true, token_hash: true, users: { select: { status: true } } },
+      });
+      for (const row of legacy) {
+        if (await comparePassword(refreshToken, row.token_hash)) {
+          record = {
+            id: row.id,
+            user_id: row.user_id,
+            revoked_at: row.revoked_at,
+            expires_at: row.expires_at,
+            users: row.users,
+          };
+          break;
+        }
+      }
+    }
+    if (!record || record.users?.status === false) {
+      throw new UnauthorizedException('RefreshToken 无效或已过期');
+    }
+
+    const accessToken = this.jwtService.sign(
+      { sub: payload.sub },
+      {
+        secret: this.configService.get('JWT_SECRET'),
+        expiresIn: this.configService.get('JWT_ACCESS_EXPIRES_IN') || '2h',
+      },
+    );
+    return { accessToken, expiresIn: 7200 };
+  }
+
+  private getResetPasswordSecret() {
+    return `${this.configService.get('JWT_SECRET')}:reset-password`;
   }
 
   /**
-   * 发送重置密码验证码：按邮箱找到账号，把验证码发送到该邮箱
+   * 发送重置密码短信验证码：按手机号找到账号，把验证码短信发送到该手机号
    */
-  async sendResetPasswordCode(email: string) {
-    const target = email.trim().toLowerCase();
+  async sendResetPasswordCode(phone: string) {
+    const target = phone.trim();
     const user = await this.prisma.users.findUnique({
-      where: { email: target },
-      select: { email: true },
+      where: { phone: target },
+      select: { id: true },
     });
     if (!user) {
-      throw new NotFoundException('该邮箱未注册');
+      throw new NotFoundException('该手机号未注册');
     }
 
-    const result = await this.emailCodeService.send(target, 'reset_password');
-    return { ...result, email: this.emailCodeService.maskEmail(target) };
+    const result = await this.smsCodeService.send(target, 'reset_password');
+    return { ...result, phone: this.maskPhone(target) };
   }
 
+  /**
+   * 第一步：校验短信验证码，通过后签发 10 分钟有效的重置凭证，供第二步设置新密码使用
+   */
+  async verifyResetPasswordCode(phone: string, code: string) {
+    const target = phone.trim();
+    const user = await this.prisma.users.findUnique({
+      where: { phone: target },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new NotFoundException('该手机号未注册');
+    }
+
+    await this.smsCodeService.verify(target, 'reset_password', code);
+
+    const resetToken = this.jwtService.sign(
+      { purpose: 'reset-password', sub: user.id },
+      { secret: this.getResetPasswordSecret(), expiresIn: '10m' },
+    );
+    return { resetToken };
+  }
+
+  /**
+   * 第二步：校验重置凭证后设置新密码（忘记密码场景，不再校验旧密码）
+   */
   async resetPassword(dto: ResetPasswordDto) {
-    const { email, oldPassword, newPassword, emailCode } = dto;
-    const target = email.trim().toLowerCase();
+    const { resetToken, newPassword } = dto;
+
+    let userId: string;
+    try {
+      const payload = this.jwtService.verify(resetToken, {
+        secret: this.getResetPasswordSecret(),
+      });
+      if (payload?.purpose !== 'reset-password' || !payload?.sub) {
+        throw new Error('invalid reset token');
+      }
+      userId = payload.sub as string;
+    } catch {
+      throw new BadRequestException('重置凭证已失效，请重新验证手机号');
+    }
 
     const user = await this.prisma.users.findUnique({
-      where: { email: target },
+      where: { id: userId },
       select: { id: true, password_hash: true },
     });
     if (!user) {
-      throw new NotFoundException('该邮箱未注册');
+      throw new NotFoundException('用户不存在');
     }
 
-    // 先校验旧密码，避免在错误密码上消耗邮箱验证码
-    const valid = await bcrypt.compare(oldPassword, user.password_hash);
-    if (!valid) {
-      throw new UnauthorizedException('旧密码错误');
-    }
-
-    // 再校验该邮箱收到的验证码，双重验证通过才允许重置
-    await this.emailCodeService.verify(target, 'reset_password', emailCode);
-
-    if (oldPassword === newPassword) {
+    const sameAsOld = await comparePassword(newPassword, user.password_hash);
+    if (sameAsOld) {
       throw new BadRequestException('新密码不能与旧密码相同');
     }
 
-    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const passwordHash = await hashPassword(newPassword, 10);
     await this.prisma.$transaction([
       this.prisma.users.update({
         where: { id: user.id },
@@ -524,7 +619,7 @@ export class AuthService {
       throw new NotFoundException('用户不存在');
     }
 
-    const valid = await bcrypt.compare(oldPassword, user.password_hash);
+    const valid = await comparePassword(oldPassword, user.password_hash);
     if (!valid) {
       throw new BadRequestException('旧密码错误');
     }
@@ -533,7 +628,7 @@ export class AuthService {
       throw new BadRequestException('新密码不能与旧密码相同');
     }
 
-    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const passwordHash = await hashPassword(newPassword, 10);
     await this.prisma.$transaction([
       this.prisma.users.update({
         where: { id: userId },
@@ -643,8 +738,8 @@ export class AuthService {
       id: user.id,
       name: user.name,
       phone: this.maskPhone(user.phone),
-      avatar: user.avatar,
-      backgroundImage: user.background_image,
+      avatar: safeMediaUrl(user.avatar),
+      backgroundImage: safeMediaUrl(user.background_image),
       bio: user.bio,
       studentId: user.student_id,
       createdAt: user.created_at,
@@ -664,7 +759,7 @@ export class AuthService {
   private async generateTokens(userId: string, deviceId?: string, ip?: string) {
     const accessToken = this.jwtService.sign({ sub: userId });
     const refreshToken = this.jwtService.sign(
-      { sub: userId, deviceId },
+      { sub: userId, deviceId, jti: uuidv4() },
       {
         secret: this.configService.get('JWT_REFRESH_SECRET'),
         expiresIn: this.configService.get('JWT_REFRESH_EXPIRES_IN') || '30d',
@@ -675,7 +770,7 @@ export class AuthService {
       data: {
         id: uuidv4(),
         user_id: userId,
-        token_hash: await bcrypt.hash(refreshToken, 10),
+        token_hash: this.hashRefreshToken(refreshToken),
         device_info: deviceId,
         ip_address: ip,
         expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
@@ -706,7 +801,7 @@ export class AuthService {
       throw new NotFoundException('用户不存在');
     }
 
-    const passwordMatched = await bcrypt.compare(password, user.password_hash);
+    const passwordMatched = await comparePassword(password, user.password_hash);
     if (!passwordMatched) {
       throw new BadRequestException('密码不正确');
     }
@@ -721,7 +816,7 @@ export class AuthService {
 
     // 手机号字段长度 20：del_ + 10 位用户号 + _ + 5 位时间串
     const anonymousPhone = `del_${userId.replace(/-/g, '').slice(0, 10)}_${Date.now().toString(36).slice(-5)}`;
-    const randomPassword = await bcrypt.hash(uuidv4(), 10);
+    const randomPassword = await hashPassword(uuidv4(), 10);
 
     await this.prisma.$transaction([
       this.prisma.class_members.deleteMany({ where: { user_id: userId } }),
